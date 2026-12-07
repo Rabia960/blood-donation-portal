@@ -50,6 +50,7 @@ class CenterCreate(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     location_verified: bool = False
+    location_precision: str = "unknown"
     location_source: str | None = None
 
 
@@ -64,6 +65,7 @@ class CenterOut(ORMModel):
     latitude: float | None = None
     longitude: float | None = None
     location_verified: bool = False
+    location_precision: str = "unknown"
     location_source: str | None = None
 
 

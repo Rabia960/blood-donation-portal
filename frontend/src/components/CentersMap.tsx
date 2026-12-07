@@ -28,7 +28,7 @@ function MapViewport({ centers, userLocation }: { centers: Center[]; userLocatio
 
 export default function CentersMap({ centers, userLocation }: Props) {
   const mappedCenters = useMemo(
-    () => centers.filter((center) => center.active && center.location_verified && center.latitude !== null && center.longitude !== null),
+    () => centers.filter((center) => center.active && center.location_precision !== "unknown" && center.latitude !== null && center.longitude !== null),
     [centers]
   );
 
@@ -36,7 +36,7 @@ export default function CentersMap({ centers, userLocation }: Props) {
     <div className="overflow-hidden rounded-xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-stone-600">
         <span className="font-semibold">Bengaluru blood-centre map</span>
-        <span>{mappedCenters.length} verified centre pin(s)</span>
+        <span>{mappedCenters.length} mapped centre pin(s)</span>
       </div>
       <MapContainer center={BENGALURU} zoom={11} scrollWheelZoom={false} style={{ height: "320px", width: "100%" }}>
         <TileLayer
@@ -56,6 +56,11 @@ export default function CentersMap({ centers, userLocation }: Props) {
               <strong>{center.name}</strong><br />
               {center.address}, {center.city}<br />
               {center.phone || "Contact centre directly"}<br />
+              <strong>
+                {center.location_precision === "campus"
+                  ? "Hospital campus location — blood bank entrance not separately pinned"
+                  : "Centre location mapped"}
+              </strong><br />
               <a
                 href={`https://www.google.com/maps/dir/?api=1&destination=${center.latitude},${center.longitude}`}
                 target="_blank"
@@ -90,7 +95,7 @@ export default function CentersMap({ centers, userLocation }: Props) {
         )}
       </MapContainer>
       <p className="px-3 py-2 text-[11px] text-stone-500">
-        Only active centres with verified coordinates are pinned. Map tiles © Esri.
+        Pins show mapped centre locations; the Kidwai pin marks the hospital campus, not a separately verified blood-bank entrance. Map tiles © Esri.
       </p>
     </div>
   );

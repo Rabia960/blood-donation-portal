@@ -5,13 +5,35 @@ import os
 from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, inspect
 from .database import Base, engine, get_db
 from . import models as m, schemas as s
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+
+    columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("centers")
+    }
+
+    if "location_precision" not in columns:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER TABLE centers ADD COLUMN "
+                "location_precision VARCHAR(16) NOT NULL DEFAULT 'unknown'"
+            )
+            connection.exec_driver_sql(
+                "UPDATE centers SET location_precision='exact' "
+                "WHERE id IN (4, 7, 10, 15, 16, 18, 21, 23) "
+                "AND latitude IS NOT NULL AND longitude IS NOT NULL"
+            )
+            connection.exec_driver_sql(
+                "UPDATE centers SET location_precision='campus' "
+                "WHERE id=14 AND latitude IS NOT NULL AND longitude IS NOT NULL"
+            )
+
     yield
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)

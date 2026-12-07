@@ -64,6 +64,7 @@ export interface Center {
   longitude: number | null;
   active: boolean;
   location_verified: boolean;
+  location_precision: "exact" | "campus" | "unknown";
   location_source: string | null;
 }
 

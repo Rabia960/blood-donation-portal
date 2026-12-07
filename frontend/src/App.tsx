@@ -360,7 +360,7 @@ function App() {
         .filter(
           (center) =>
             center.active &&
-            center.location_verified &&
+            center.location_precision !== "unknown" &&
             center.latitude !== null &&
             center.longitude !== null
         )
@@ -857,7 +857,11 @@ function App() {
                           {center.active ? "Active" : "Inactive"}
                         </span>
                         <span className="text-[10px] font-semibold text-stone-500">
-                          {center.location_verified ? "Location verified" : "Location not verified"}
+                          {center.location_precision === "exact"
+                            ? "Centre location mapped"
+                            : center.location_precision === "campus"
+                              ? "Hospital campus pin"
+                              : "GPS location pending"}
                         </span>
                       </div>
 

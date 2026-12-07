@@ -44,6 +44,9 @@ class Center(Base):
     location_verified: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
+    location_precision: Mapped[str] = mapped_column(
+        String(16), default="unknown", nullable=False
+    )
     location_source: Mapped[str | None] = mapped_column(
         String(255), nullable=True
     )
