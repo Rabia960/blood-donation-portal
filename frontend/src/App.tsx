@@ -1979,7 +1979,7 @@ function App() {
     localStorage.setItem("lifeflow-auth-token", token);
     localStorage.setItem("lifeflow-auth-user", JSON.stringify(user));
     localStorage.setItem("lifeflow-notification-role", user.role);
-    localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.id));
+    localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.center_id ?? user.id));
     setAuthUser(user);
   };
 
