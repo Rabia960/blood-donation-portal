@@ -50,7 +50,7 @@ async def lifespan(app: FastAPI):
             "location_verified=FALSE, location_precision='unknown', "
             "location_source='Previous remote admin GPS cleared; address remapping required' "
             "WHERE id IN (11, 20) "
-            "AND location_source='GPS captured on-site by administrator'"
+            "AND location_precision='exact' AND location_verified=TRUE"
         )
 
     yield
