@@ -101,7 +101,11 @@ def health(): return {"status":"ok"}
 @app.post("/api/donors", response_model=s.DonorOut, status_code=201)
 def create_donor(data:s.DonorCreate, db:Session=Depends(get_db)):
     if db.query(m.Donor).filter(func.lower(m.Donor.email)==data.email.lower()).first(): raise HTTPException(409,"A donor with this email already exists")
-    donor=m.Donor(**data.model_dump()); db.add(donor); db.commit(); db.refresh(donor); return donor
+    donor=m.Donor(**data.model_dump()); db.add(donor); db.flush()
+    message = f"{donor.full_name} registered as an {donor.blood_group} donor in {donor.city}."
+    notify_admins(db, "New donor registered", message, "donor_registered")
+    notify_center_city(db, donor.city, "New donor in your city", message, "donor_registered")
+    db.commit(); db.refresh(donor); return donor
 @app.get("/api/donors", response_model=list[s.DonorOut])
 def list_donors(blood_group:str|None=None, city:str|None=None, available:bool|None=None, limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0), db:Session=Depends(get_db)):
     q=db.query(m.Donor)
@@ -163,7 +167,9 @@ def donor_availability(donor_id:int,available:bool,db:Session=Depends(get_db)):
 @app.post("/api/centers",response_model=s.CenterOut,status_code=201)
 def create_center(data:s.CenterCreate,db:Session=Depends(get_db)):
     if db.query(m.Center).filter(func.lower(m.Center.name)==data.name.lower()).first(): raise HTTPException(409,"Center already exists")
-    obj=m.Center(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj); return obj
+    obj=m.Center(**data.model_dump()); db.add(obj); db.flush()
+    notify_admins(db, "New blood center registered", f"{obj.name} registered in {obj.city}.", "center_registered")
+    db.commit(); db.refresh(obj); return obj
 @app.get("/api/centers",response_model=list[s.CenterOut])
 def list_centers(city:str|None=None,active:bool=True,db:Session=Depends(get_db)):
     q=db.query(m.Center).filter(m.Center.active==active)
@@ -190,6 +196,8 @@ def set_inventory(center_id:int,blood_group:str,data:s.InventoryUpdate,db:Sessio
     obj=db.query(m.Inventory).filter_by(center_id=center_id,blood_group=group).first()
     if not obj: obj=m.Inventory(center_id=center_id,blood_group=group,units=data.units); db.add(obj)
     else: obj.units=data.units
+    center = db.get(m.Center, center_id)
+    notify_admins(db, "Inventory updated", f"{group} stock at {center.name} is now {obj.units} unit(s).", "inventory_updated")
     db.commit(); db.refresh(obj)
     return {"id":obj.id,"center_id":obj.center_id,"blood_group":obj.blood_group,"units":obj.units,"updated_at":obj.updated_at}
 @app.post("/api/requests", response_model=s.BloodRequestOut, status_code=201)
@@ -207,6 +215,9 @@ def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db)):
         db, obj.city, "New blood request", message, "new_request"
     )
     notify_admins(db, "New blood request", message, "new_request")
+    create_notification(db, "patient", obj.id, "Your blood request was received",
+                        f"Your request #{obj.id} for {obj.blood_group} blood has been submitted. Status: {obj.status}.",
+                        "request_received")
 
     # Notify available donors with the requested blood group in the same city.
     donors = db.query(m.Donor).filter(
@@ -315,6 +326,10 @@ def update_request_status(
     )
     notify_admins(
         db, "Blood request updated", message, "request_status"
+    )
+    create_notification(
+        db, "patient", obj.id, "Your blood request was updated", message,
+        "request_status"
     )
 
     donors = db.query(m.Donor).filter(
@@ -479,7 +494,7 @@ def dashboard(city:str|None=None,db:Session=Depends(get_db)):
     return {"available_donors":donors.count(),"active_centers":centers.count(),"pending_requests":requests.filter(m.BloodRequest.status=="pending").count(),"total_inventory_units":sum(totals.values()),"inventory_by_blood_group":totals}
 @app.get("/api/notifications", response_model=list[s.NotificationOut])
 def get_notifications(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     unread_only: bool = False,
     limit: int = Query(50, ge=1, le=100),
@@ -500,7 +515,7 @@ def get_notifications(
 
 @app.get("/api/notifications/unread-count")
 def get_unread_count(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
@@ -516,7 +531,7 @@ def get_unread_count(
 @app.patch("/api/notifications/{notification_id}/read")
 def mark_notification_read(
     notification_id: int,
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
@@ -537,7 +552,7 @@ def mark_notification_read(
 
 @app.patch("/api/notifications/read-all")
 def mark_all_notifications_read(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
