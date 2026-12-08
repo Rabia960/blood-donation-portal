@@ -42,7 +42,7 @@ def _issue_token(user: m.UserAccount) -> str:
     return payload + "." + signature
 
 def _user_out(user: m.UserAccount):
-    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role, "donor_id": user.donor_id}
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role, "donor_id": user.donor_id, "center_id": user.center_id}
 
 def validate_access_token(token: str, db: Session):
     try:
