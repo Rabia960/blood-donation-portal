@@ -11,6 +11,7 @@ import {
 
 interface Props {
   centers: Center[];
+  initialCenterId?: number;
 }
 
 function localDateTimeMinimum() {
@@ -19,7 +20,7 @@ function localDateTimeMinimum() {
   return new Date(now.getTime() - offset).toISOString().slice(0, 16);
 }
 
-export default function AppointmentsPanel({ centers }: Props) {
+export default function AppointmentsPanel({ centers, initialCenterId }: Props) {
   const [donors, setDonors] = useState<Donor[]>([]);
   const [donorId, setDonorId] = useState("");
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -154,7 +155,7 @@ export default function AppointmentsPanel({ centers }: Props) {
               <select
                 className="mt-1 w-full rounded-lg border p-3 text-sm"
                 name="center_id"
-                defaultValue=""
+                defaultValue={initialCenterId ? String(initialCenterId) : ""}
                 required
               >
                 <option value="" disabled>Select a centre</option>
@@ -245,7 +246,7 @@ export default function AppointmentsPanel({ centers }: Props) {
       {error && <p className="text-sm text-red-600">{error}</p>}
       {message && <p className="text-sm text-emerald-700">{message}</p>}
       <p className="text-xs text-stone-400">
-        Demo workflow: appointments are associated with the selected registered donor. This application does not currently have user login.
+        Appointment requests are saved in LifeFlow and notifications are sent to the centre and administrator.
       </p>
     </div>
   );
