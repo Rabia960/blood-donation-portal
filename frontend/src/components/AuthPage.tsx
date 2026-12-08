@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { loginAccount, registerAccount, type AuthUser } from "../api";
+import { getCurrentLocation, loginAccount, registerAccount, type AuthUser, type GPSLocation } from "../api";
 
 export default function AuthPage({ onAuthenticated }: { onAuthenticated: (user: AuthUser, token: string) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -11,8 +11,22 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: (user: 
   const [bloodGroup, setBloodGroup] = useState("O+");
   const [city, setCity] = useState("");
   const [age, setAge] = useState("18");
+  const [gpsLocation, setGpsLocation] = useState<GPSLocation | null>(null);
+  const [gpsMessage, setGpsMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  async function captureGps() {
+    setGpsMessage("Requesting your device GPS permission…");
+    try {
+      const location = await getCurrentLocation();
+      setGpsLocation(location);
+      setGpsMessage(`Exact GPS captured (accuracy about ${Math.round(location.accuracy ?? 0)} m).`);
+    } catch (err) {
+      setGpsLocation(null);
+      setGpsMessage(err instanceof Error ? err.message : "GPS capture failed.");
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -23,7 +37,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: (user: 
         ? await loginAccount(email.trim(), password)
         : await registerAccount({
             full_name: fullName.trim(), email: email.trim(), password, role,
-            ...(role === "donor" ? { phone, blood_group: bloodGroup, city: city.trim(), age: Number(age) } : {}),
+            ...(role === "donor" ? { phone, blood_group: bloodGroup, city: city.trim(), age: Number(age), latitude: gpsLocation?.latitude ?? null, longitude: gpsLocation?.longitude ?? null } : {}),
           });
       onAuthenticated(result.user, result.access_token);
     } catch (err) {
@@ -49,7 +63,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: (user: 
           {mode === "register" && <><label className="block text-xs font-bold text-stone-600">I am joining as</label><div className="grid grid-cols-2 gap-2">{(["donor","patient"] as const).map(item => <button key={item} type="button" onClick={() => setRole(item)} className={`rounded-xl border p-3 text-sm font-bold capitalize ${role === item ? "border-[#c51b35] bg-red-50 text-[#b8142d]" : "border-stone-200 text-stone-500"}`}>{item}</button>)}</div><Field label="Full name" value={fullName} onChange={setFullName} placeholder="Your full name" required /> </>}
           <Field label="Email address" value={email} onChange={setEmail} type="email" placeholder="you@example.com" required />
           <Field label="Password" value={password} onChange={setPassword} type="password" placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"} required />
-          {mode === "register" && role === "donor" && <><Field label="Phone number" value={phone} onChange={setPhone} placeholder="Mobile number" required /><div className="grid grid-cols-2 gap-3"><label className="block text-xs font-bold text-stone-600">Blood group<select value={bloodGroup} onChange={e=>setBloodGroup(e.target.value)} className="mt-2 w-full rounded-xl border border-stone-200 bg-white p-3 text-sm"><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>AB+</option><option>AB-</option><option>O+</option><option>O-</option></select></label><Field label="Age" value={age} onChange={setAge} type="number" required /></div><Field label="City" value={city} onChange={setCity} placeholder="Your city" required /></>}
+          {mode === "register" && role === "donor" && <><Field label="Phone number" value={phone} onChange={setPhone} placeholder="Mobile number" required /><div className="grid grid-cols-2 gap-3"><label className="block text-xs font-bold text-stone-600">Blood group<select value={bloodGroup} onChange={e=>setBloodGroup(e.target.value)} className="mt-2 w-full rounded-xl border border-stone-200 bg-white p-3 text-sm"><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>AB+</option><option>AB-</option><option>O+</option><option>O-</option></select></label><Field label="Age" value={age} onChange={setAge} type="number" required /></div><Field label="City" value={city} onChange={setCity} placeholder="Your city" required /><div className="rounded-xl border border-stone-200 p-3"><button type="button" onClick={captureGps} className="w-full rounded-lg border border-[#c51b35] px-3 py-2.5 text-sm font-bold text-[#b8142d]">{gpsLocation ? "Refresh exact GPS" : "Capture exact GPS location"}</button><p className="mt-2 text-xs text-stone-500">{gpsMessage || "Allow location access to calculate accurate nearby distances. You can do this later too."}</p></div></>}
           {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">{error}</p>}
           <button disabled={busy} className="w-full rounded-xl bg-[#c51b35] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-red-900/15 transition hover:bg-[#a90e27] disabled:cursor-wait disabled:opacity-60">{busy ? "Please wait…" : mode === "login" ? "Sign in to LifeFlow →" : "Create my account →"}</button>
           {mode === "login" && <p className="text-center text-xs text-stone-400">Admin accounts sign in using the authorized administrator email.</p>}
