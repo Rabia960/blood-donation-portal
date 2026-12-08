@@ -1,3 +1,4 @@
+
 from datetime import datetime, date
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -21,7 +22,7 @@ class DonorCreate(BaseModel):
     @field_validator("blood_group")
     @classmethod
     def valid_group(cls, v):
-        v = v.upper().replace("−", "-")
+        v = v.upper().replace("âˆ’", "-")
         if v not in BLOOD_GROUPS:
             raise ValueError("Invalid blood group")
         return v
@@ -96,7 +97,7 @@ class BloodRequestCreate(BaseModel):
     @field_validator("blood_group")
     @classmethod
     def valid_group(cls, v):
-        v = v.upper().replace("−", "-")
+        v = v.upper().replace("âˆ’", "-")
         if v not in BLOOD_GROUPS:
             raise ValueError("Invalid blood group")
         return v
@@ -152,6 +153,13 @@ class DonationCreate(BaseModel):
     blood_group: str
     units: int = Field(default=1, ge=1, le=2)
     donated_on: date = Field(default_factory=date.today)
+
+    @field_validator("donated_on")
+    @classmethod
+    def validate_donation_date(cls, value):
+        if value > date.today():
+            raise ValueError("Donation date cannot be in the future")
+        return value
 
 
 class DonationOut(ORMModel):
