@@ -260,3 +260,9 @@ export const getCurrentUser = () => apiRequest<AuthUser>("/auth/me");
 export const updateMyDonorLocation = (location: GPSLocation) => apiRequest<{ message: string }>("/auth/location", { method: "PATCH", body: JSON.stringify(location) });
 export const updateCenterLocation = (centerId: number, location: GPSLocation) => apiRequest<Center>(`/centers/${centerId}/location`, { method: "PATCH", body: JSON.stringify(location) });
 export const updateCenterAddressLocation = (centerId: number, location: GPSLocation) => apiRequest<Center>(`/centers/${centerId}/address-location`, { method: "PATCH", body: JSON.stringify(location) });
+
+
+export const registerPushToken = (token: string) =>
+  apiRequest<{ message: string }>("/push/register", { method: "POST", body: JSON.stringify({ token }) });
+export const unregisterPushToken = (token: string) =>
+  apiRequest<{ message: string }>("/push/unregister", { method: "POST", body: JSON.stringify({ token }) });
