@@ -58,10 +58,7 @@ def send_push_for_notification(db: Session, notification: m.Notification):
         elif notification.recipient_type == "center":
             accounts = accounts.filter(m.UserAccount.role == "center", m.UserAccount.center_id == notification.recipient_id)
         elif notification.recipient_type == "patient":
-            request = db.get(m.BloodRequest, notification.recipient_id)
-            if not request or not request.user_account_id:
-                return
-            accounts = accounts.filter(m.UserAccount.id == request.user_account_id)
+            accounts = accounts.filter(m.UserAccount.role == "patient", m.UserAccount.id == notification.recipient_id)
         else:
             return
         account_ids = [row.id for row in accounts.all()]
