@@ -8,10 +8,16 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect
 from .database import Base, engine, get_db
 from . import models as m, schemas as s
+from .auth import router as auth_router, bootstrap_admin
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    auth_db = next(get_db())
+    try:
+        bootstrap_admin(auth_db)
+    finally:
+        auth_db.close()
 
     columns = {
         column["name"]
@@ -37,6 +43,8 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
+app.include_router(auth_router)
+
 origins = [
     "https://blood-donation-portal-eight.vercel.app",
     "http://localhost:5173",
