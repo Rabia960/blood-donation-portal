@@ -219,6 +219,24 @@ def update_center_location(center_id: int, data: s.CenterLocationUpdate, user: m
     db.refresh(center)
     return center
 
+@app.patch("/api/centers/{center_id}/address-location", response_model=s.CenterOut)
+def update_center_address_location(center_id: int, data: s.CenterAddressLocationUpdate, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "admin":
+        raise HTTPException(403, "Only an administrator can map centre addresses.")
+    center = db.get(m.Center, center_id)
+    if not center:
+        raise HTTPException(404, "Blood centre not found.")
+    if center.location_precision == "exact" and center.location_verified:
+        raise HTTPException(409, "This centre already has on-site verified GPS.")
+    center.latitude = data.latitude
+    center.longitude = data.longitude
+    center.location_verified = False
+    center.location_precision = "address"
+    center.location_source = "Address geocoded; on-site GPS verification pending"
+    db.commit()
+    db.refresh(center)
+    return center
+
 @app.get("/api/inventory")
 def inventory(blood_group:str|None=None,city:str|None=None,db:Session=Depends(get_db)):
     q=db.query(m.Inventory,m.Center).join(m.Center).filter(m.Center.active==True)
