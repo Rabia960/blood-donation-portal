@@ -9,6 +9,7 @@ import {
   getCurrentLocation,
   updateMyDonorLocation,
   updateCenterLocation,
+  updateCenterAddressLocation,
   getNearbyDonors,
   getNearbyDonorsForRequest,
   submitBloodRequest,
@@ -216,6 +217,7 @@ const [recipientId, setRecipientId] = useState(
   const [centerSearchError, setCenterSearchError] = useState("");
   const [gpsUpdateMessage, setGpsUpdateMessage] = useState("");
   const [gpsUpdateLoading, setGpsUpdateLoading] = useState(false);
+  const [addressMappingLoading, setAddressMappingLoading] = useState(false);
 
   const [requestLocation, setRequestLocation] = useState<GPSLocation | null>(null);
   const [requestLocationMessage, setRequestLocationMessage] = useState("");
@@ -475,6 +477,34 @@ const [recipientId, setRecipientId] = useState(
     }
   };
 
+  const mapCentresFromAddresses = async () => {
+    setAddressMappingLoading(true);
+    setGpsUpdateMessage("");
+    let mapped = 0;
+    let failed = 0;
+    try {
+      for (const center of centers) {
+        if (!center.active || (center.location_precision === "exact" && center.location_verified) || (center.latitude !== null && center.longitude !== null && center.location_precision !== "unknown")) continue;
+        try {
+          const query = encodeURIComponent(`${center.address}, ${center.city}, Karnataka, India`);
+          const response = await fetch(`https://photon.komoot.io/api/?q=${query}&limit=1&lang=en`);
+          if (!response.ok) throw new Error("Geocoding service unavailable");
+          const payload = await response.json();
+          const feature = payload.features?.[0];
+          const coords = feature?.geometry?.coordinates;
+          if (!coords || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) { failed++; continue; }
+          const updated = await updateCenterAddressLocation(center.id, { latitude: coords[1], longitude: coords[0] });
+          setCenters(current => current.map(item => item.id === updated.id ? updated : item));
+          mapped++;
+          await new Promise(resolve => window.setTimeout(resolve, 1100));
+        } catch { failed++; }
+      }
+      setGpsUpdateMessage(`Address mapping finished: ${mapped} mapped, ${failed} need manual review. Exact on-site GPS pins were not changed.`);
+    } finally {
+      setAddressMappingLoading(false);
+    }
+  };
+
   const searchNearbyCenters = async () => {
     setCenterSearchLoading(true);
     setCenterSearchError("");
@@ -488,7 +518,7 @@ const [recipientId, setRecipientId] = useState(
         .filter(
           (center) =>
             center.active &&
-            center.location_precision === "exact" &&
+            (center.location_precision === "exact" || center.location_precision === "campus" || center.location_precision === "address") &&
             center.latitude !== null &&
             center.longitude !== null
         )
@@ -1165,6 +1195,7 @@ const [recipientId, setRecipientId] = useState(
               <div className="mb-4">
                 <CentersMap centers={centers} userLocation={centerUserLocation} />
               </div>
+              {currentUser.role === "admin" && <div className="mb-3 rounded-xl border border-stone-200 bg-white p-3"><button className="book-button" onClick={mapCentresFromAddresses} disabled={addressMappingLoading}>{addressMappingLoading ? "Mapping centre addresses…" : "Map unlocated centres"}</button><p className="mt-2 text-xs text-stone-500">Maps registered centre addresses. These pins are approximate until exact GPS is captured on-site.</p></div>}
               {currentUser.role === "donor" && <div className="mb-3 rounded-xl border border-stone-200 bg-white p-3"><button className="book-button" onClick={updateOwnGps} disabled={gpsUpdateLoading}>{gpsUpdateLoading ? "Capturing GPS…" : "Update my exact GPS"}</button><p className="mt-2 text-xs text-stone-500">Your exact coordinates stay private and are used only for nearby-distance calculations.</p></div>}
               {gpsUpdateMessage && <p className="mb-3 text-xs font-semibold text-emerald-700">{gpsUpdateMessage}</p>}
 
@@ -1202,10 +1233,12 @@ const [recipientId, setRecipientId] = useState(
                         </span>
                         <span className="text-[10px] font-semibold text-stone-500">
                           {center.location_precision === "exact"
-                            ? "Centre location mapped"
+                            ? "Exact GPS verified"
                             : center.location_precision === "campus"
                               ? "Hospital campus pin"
-                              : "GPS location pending"}
+                              : center.location_precision === "address"
+                                ? "Address matched"
+                                : "GPS location pending"}
                         </span>
                       </div>
 
