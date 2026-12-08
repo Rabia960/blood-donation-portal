@@ -87,6 +87,7 @@ class BloodRequest(Base):
         String(20), default="pending", index=True
     )
     notes: Mapped[str] = mapped_column(Text, default="")
+    user_account_id: Mapped[int | None] = mapped_column(ForeignKey("user_accounts.id"), nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -154,5 +155,15 @@ class UserAccount(Base):
     role: Mapped[str] = mapped_column(String(20), index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     donor_id: Mapped[int | None] = mapped_column(ForeignKey("donors.id"), nullable=True)
+    center_id: Mapped[int | None] = mapped_column(ForeignKey("centers.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_account_id: Mapped[int] = mapped_column(ForeignKey("user_accounts.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(512), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
