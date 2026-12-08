@@ -244,7 +244,7 @@ export const markAllNotificationsRead = (
 
 
 export interface AuthUser {
-  id: number; email: string; full_name: string; role: "admin" | "donor" | "patient" | "center"; donor_id: number | null;
+  id: number; email: string; full_name: string; role: "admin" | "donor" | "patient" | "center"; donor_id: number | null; center_id: number | null;
 }
 export interface AuthResponse { access_token: string; token_type: string; user: AuthUser; }
 export interface RegisterAccountInput {
