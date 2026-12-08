@@ -894,11 +894,12 @@ const [recipientId, setRecipientId] = useState(
                   <option value="admin">Admin</option>
                   <option value="donor">Donor</option>
                   <option value="center">Hospital / Blood center</option>
+                  <option value="patient">Patient / Requester</option>
                 </select>
               </label>
 
               <label className="text-xs font-semibold text-stone-600">
-                Recipient ID
+                {recipientType === "patient" ? "Blood request ID" : "Recipient ID"}
                 <input
                   type="number"
                   min="1"
