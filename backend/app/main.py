@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect
 from .database import Base, engine, get_db, SessionLocal
 from . import models as m, schemas as s
-from .auth import router as auth_router, bootstrap_admin, validate_access_token
+from .auth import router as auth_router, bootstrap_admin, validate_access_token, get_current_user
 from fastapi.responses import JSONResponse
 
 @asynccontextmanager
@@ -202,6 +202,22 @@ def get_center(center_id:int,db:Session=Depends(get_db)):
     obj=db.get(m.Center,center_id)
     if not obj: raise HTTPException(404,"Center not found")
     return obj
+
+@app.patch("/api/centers/{center_id}/location", response_model=s.CenterOut)
+def update_center_location(center_id: int, data: s.CenterLocationUpdate, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "admin":
+        raise HTTPException(403, "Only an administrator can verify a blood-centre GPS location.")
+    center = db.get(m.Center, center_id)
+    if not center:
+        raise HTTPException(404, "Blood centre not found.")
+    center.latitude = data.latitude
+    center.longitude = data.longitude
+    center.location_verified = True
+    center.location_precision = "exact"
+    center.location_source = "GPS captured on-site by administrator"
+    db.commit()
+    db.refresh(center)
+    return center
 
 @app.get("/api/inventory")
 def inventory(blood_group:str|None=None,city:str|None=None,db:Session=Depends(get_db)):
