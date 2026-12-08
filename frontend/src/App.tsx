@@ -488,7 +488,6 @@ const [recipientId, setRecipientId] = useState(
         .filter(
           (center) =>
             center.active &&
-            center.location_verified &&
             center.location_precision === "exact" &&
             center.latitude !== null &&
             center.longitude !== null
