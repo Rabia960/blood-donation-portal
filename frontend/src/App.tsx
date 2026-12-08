@@ -33,6 +33,7 @@ import {
 import CentersMap from "./components/CentersMap";
 import AppointmentsPanel from "./components/AppointmentsPanel";
 import InventoryPanel from "./components/InventoryPanel";
+import PushNotifications from "./components/PushNotifications";
 
 type IconName =
   | "grid"
@@ -1990,7 +1991,7 @@ function App() {
 
   if (authChecking) return <div className="flex min-h-screen items-center justify-center bg-stone-50 text-sm font-semibold text-stone-500">Loading LifeFlow…</div>;
   if (!authUser) return <AuthPage onAuthenticated={handleAuthenticated} />;
-  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp currentUser={authUser} /></>;
+  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><PushNotifications /><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp currentUser={authUser} /></>;
 }
 
 export default App;
