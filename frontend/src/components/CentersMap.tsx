@@ -28,7 +28,7 @@ function MapViewport({ centers, userLocation }: { centers: Center[]; userLocatio
 
 export default function CentersMap({ centers, userLocation }: Props) {
   const mappedCenters = useMemo(
-    () => centers.filter((center) => center.active && center.location_verified && center.location_precision === "exact" && center.latitude !== null && center.longitude !== null),
+    () => centers.filter((center) => center.active && center.location_precision === "exact" && center.latitude !== null && center.longitude !== null),
     [centers]
   );
 
