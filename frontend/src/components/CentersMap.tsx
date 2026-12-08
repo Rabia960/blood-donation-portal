@@ -28,15 +28,15 @@ function MapViewport({ centers, userLocation }: { centers: Center[]; userLocatio
 
 export default function CentersMap({ centers, userLocation }: Props) {
   const mappedCenters = useMemo(
-    () => centers.filter((center) => center.active && center.location_precision !== "unknown" && center.latitude !== null && center.longitude !== null),
+    () => centers.filter((center) => center.active && center.location_verified && center.location_precision === "exact" && center.latitude !== null && center.longitude !== null),
     [centers]
   );
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-stone-600">
-        <span className="font-semibold">Bengaluru blood-centre map</span>
-        <span>{mappedCenters.length} mapped centre pin(s)</span>
+        <span className="font-semibold">Verified blood-centre GPS map</span>
+        <span>{mappedCenters.length} exact GPS pin(s)</span>
       </div>
       <MapContainer center={BENGALURU} zoom={11} scrollWheelZoom={false} style={{ height: "320px", width: "100%" }}>
         <TileLayer
@@ -95,7 +95,7 @@ export default function CentersMap({ centers, userLocation }: Props) {
         )}
       </MapContainer>
       <p className="px-3 py-2 text-[11px] text-stone-500">
-        Pins show mapped centre locations; the Kidwai pin marks the hospital campus, not a separately verified blood-bank entrance. Map tiles © Esri.
+        Only on-site GPS-verified centre coordinates are pinned. Unverified or pending locations are not shown and are excluded from distance calculations. Map tiles © Esri.
       </p>
     </div>
   );
