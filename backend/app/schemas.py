@@ -58,6 +58,11 @@ class CenterLocationUpdate(BaseModel):
     longitude: float = Field(ge=-180, le=180)
 
 
+class CenterAddressLocationUpdate(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
 class CenterOut(ORMModel):
     id: int
     name: str
