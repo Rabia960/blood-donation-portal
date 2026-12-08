@@ -6,9 +6,10 @@ from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect
-from .database import Base, engine, get_db
+from .database import Base, engine, get_db, SessionLocal
 from . import models as m, schemas as s
-from .auth import router as auth_router, bootstrap_admin
+from .auth import router as auth_router, bootstrap_admin, validate_access_token
+from fastapi.responses import JSONResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,6 +45,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
 app.include_router(auth_router)
+
+@app.middleware("http")
+async def protect_api_routes(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/auth/"):
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            return JSONResponse(status_code=401, content={"detail": "Please log in to access this resource."})
+        with SessionLocal() as auth_db:
+            user = validate_access_token(authorization[7:], auth_db)
+            if not user:
+                return JSONResponse(status_code=401, content={"detail": "Your session is invalid or expired. Please log in again."})
+    return await call_next(request)
 
 origins = [
     "https://blood-donation-portal-eight.vercel.app",
