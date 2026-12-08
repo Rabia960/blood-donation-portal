@@ -37,8 +37,6 @@ class DonorOut(ORMModel):
     city: str
     age: int
     available: bool
-    latitude: float | None = None
-    longitude: float | None = None
     created_at: datetime
 
 
@@ -53,6 +51,11 @@ class CenterCreate(BaseModel):
     location_verified: bool = False
     location_precision: str = "unknown"
     location_source: str | None = None
+
+
+class CenterLocationUpdate(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
 
 
 class CenterOut(ORMModel):
