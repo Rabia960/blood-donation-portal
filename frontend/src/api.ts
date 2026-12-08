@@ -5,7 +5,7 @@ const API_BASE = (
 async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
+    headers: { "Content-Type": "application/json", ...(localStorage.getItem("lifeflow-auth-token") ? { Authorization: `Bearer ${localStorage.getItem("lifeflow-auth-token")}` } : {}), ...options.headers },
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
@@ -241,3 +241,18 @@ export const markAllNotificationsRead = (
     `/notifications/read-all?${notificationParams(recipientType, recipientId)}`,
     { method: "PATCH" }
   );
+
+
+export interface AuthUser {
+  id: number; email: string; full_name: string; role: "admin" | "donor" | "patient" | "center"; donor_id: number | null;
+}
+export interface AuthResponse { access_token: string; token_type: string; user: AuthUser; }
+export interface RegisterAccountInput {
+  full_name: string; email: string; password: string; role: "donor" | "patient";
+  phone?: string; blood_group?: string; city?: string; age?: number;
+}
+export const loginAccount = (email: string, password: string) =>
+  apiRequest<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+export const registerAccount = (data: RegisterAccountInput) =>
+  apiRequest<AuthResponse>("/auth/register", { method: "POST", body: JSON.stringify(data) });
+export const getCurrentUser = () => apiRequest<AuthUser>("/auth/me");
