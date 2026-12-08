@@ -9,6 +9,7 @@ from sqlalchemy import func, inspect
 from .database import Base, engine, get_db, SessionLocal
 from . import models as m, schemas as s
 from .auth import router as auth_router, bootstrap_admin, validate_access_token, get_current_user
+from .push import router as push_router, send_push_for_notification
 from fastapi.responses import JSONResponse
 
 @asynccontextmanager
@@ -19,6 +20,15 @@ async def lifespan(app: FastAPI):
         bootstrap_admin(auth_db)
     finally:
         auth_db.close()
+
+    # Additive columns for push-recipient account linking; existing data is preserved.
+    with engine.begin() as connection:
+        request_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(blood_requests)").fetchall()} if engine.dialect.name == "sqlite" else {row["name"] for row in inspect(engine).get_columns("blood_requests")}
+        account_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(user_accounts)").fetchall()} if engine.dialect.name == "sqlite" else {row["name"] for row in inspect(engine).get_columns("user_accounts")}
+        if "user_account_id" not in request_columns:
+            connection.exec_driver_sql("ALTER TABLE blood_requests ADD COLUMN user_account_id INTEGER REFERENCES user_accounts(id)")
+        if "center_id" not in account_columns:
+            connection.exec_driver_sql("ALTER TABLE user_accounts ADD COLUMN center_id INTEGER REFERENCES centers(id)")
 
     columns = {
         column["name"]
@@ -57,6 +67,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
 app.include_router(auth_router)
+app.include_router(push_router)
 
 @app.middleware("http")
 async def protect_api_routes(request, call_next):
@@ -99,13 +110,20 @@ def create_notification(
     message: str,
     notification_type: str,
 ):
-    db.add(m.Notification(
+    notification = m.Notification(
         recipient_type=recipient_type,
         recipient_id=recipient_id,
         title=title,
         message=message,
         notification_type=notification_type,
-    ))
+    )
+    db.add(notification)
+    try:
+        db.flush()
+        send_push_for_notification(db, notification)
+    except Exception as exc:
+        # Push delivery is best-effort; it must never block in-app notifications.
+        print(f"FCM push skipped: {exc}")
 
 
 def notify_admins(db: Session, title: str, message: str, notification_type: str):
@@ -269,8 +287,8 @@ def set_inventory(center_id:int,blood_group:str,data:s.InventoryUpdate,db:Sessio
     db.commit(); db.refresh(obj)
     return {"id":obj.id,"center_id":obj.center_id,"blood_group":obj.blood_group,"units":obj.units,"updated_at":obj.updated_at}
 @app.post("/api/requests", response_model=s.BloodRequestOut, status_code=201)
-def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db)):
-    obj = m.BloodRequest(**data.model_dump())
+def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db), user: m.UserAccount = Depends(get_current_user)):
+    obj = m.BloodRequest(**data.model_dump(), user_account_id=user.id if user.role == "patient" else None)
     db.add(obj)
     db.flush()
 
