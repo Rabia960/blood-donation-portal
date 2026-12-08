@@ -137,7 +137,15 @@ export default function AppointmentsPanel({ centers, initialCenterId, currentUse
 
       {loading ? (
         <p className="text-sm text-stone-500">Loading registered donors...</p>
-      ) : donors.length === 0 ? (
+      ) : currentUser.role === "donor" && !currentUser.donor_id ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Your login is not linked to a donor profile. Please contact the administrator.
+        </div>
+      ) : currentUser.role !== "donor" && currentUser.role !== "admin" ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Please sign in with a donor account to book an appointment.
+        </div>
+      ) : currentUser.role === "admin" && donors.length === 0 ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           No registered donors found. Register as a donor before booking an appointment.
         </div>
