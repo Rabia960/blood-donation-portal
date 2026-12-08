@@ -250,9 +250,12 @@ export interface AuthResponse { access_token: string; token_type: string; user: 
 export interface RegisterAccountInput {
   full_name: string; email: string; password: string; role: "donor" | "patient";
   phone?: string; blood_group?: string; city?: string; age?: number;
+  latitude?: number | null; longitude?: number | null;
 }
 export const loginAccount = (email: string, password: string) =>
   apiRequest<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
 export const registerAccount = (data: RegisterAccountInput) =>
   apiRequest<AuthResponse>("/auth/register", { method: "POST", body: JSON.stringify(data) });
 export const getCurrentUser = () => apiRequest<AuthUser>("/auth/me");
+export const updateMyDonorLocation = (location: GPSLocation) => apiRequest<{ message: string }>("/auth/location", { method: "PATCH", body: JSON.stringify(location) });
+export const updateCenterLocation = (centerId: number, location: GPSLocation) => apiRequest<Center>(`/centers/${centerId}/location`, { method: "PATCH", body: JSON.stringify(location) });
