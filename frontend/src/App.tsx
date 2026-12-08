@@ -468,7 +468,25 @@ const [recipientId, setRecipientId] = useState(
   const captureCenterGps = async (centerId: number) => {
     setGpsUpdateMessage("");
     try {
+      const center = centers.find((item) => item.id === centerId);
+      if (!center) throw new Error("Centre not found. Refresh and try again.");
+      if (
+        !center.latitude || !center.longitude ||
+        (center.location_precision !== "address" && center.location_precision !== "campus")
+      ) {
+        throw new Error("Map this centre from its registered address first. Then capture GPS while physically at the centre.");
+      }
       const location = await getCurrentLocation();
+      if (location.accuracy === undefined || location.accuracy > 50) {
+        throw new Error(`GPS accuracy is about ${Math.round(location.accuracy ?? 9999)} m. Enable precise location and try again outdoors (maximum allowed: 50 m).`);
+      }
+      const distanceFromCentre = calculateDistanceKm(location, {
+        latitude: center.latitude,
+        longitude: center.longitude,
+      });
+      if (distanceFromCentre > 0.25) {
+        throw new Error(`You appear ${distanceFromCentre.toFixed(2)} km from ${center.name}. Exact GPS can only be captured within 250 m of its mapped address.`);
+      }
       const updated = await updateCenterLocation(centerId, location);
       setCenters((current) => current.map((item) => item.id === updated.id ? updated : item));
       setGpsUpdateMessage(`Exact GPS saved for ${updated.name}.`);
