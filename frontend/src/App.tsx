@@ -1231,16 +1231,12 @@ const [recipientId, setRecipientId] = useState(
                     {currentUser.role === "admin" && <button className="book-button" onClick={() => captureCenterGps(center.id)}>Capture exact GPS</button>}
                     <button
                       className="book-button"
-                      onClick={() =>
-                        setDialog({
-                          title: `Book at ${center.name}`,
-                          detail: `Contact ${center.name} at ${
-                            center.phone || "the center directly"
-                          } to confirm availability and arrange a donation. Appointment booking is not connected yet.`,
-                        })
-                      }
+                      onClick={() => setDialog({
+                        title: `Book at ${center.name} #${center.id}`,
+                        detail: "",
+                      })}
                     >
-                      Center details
+                      Center details & Book
                     </button>
                   </div>
                   );
@@ -1728,6 +1724,8 @@ const [recipientId, setRecipientId] = useState(
                   )}
                 </div>
               </div>
+            ) : dialog.title.startsWith("Book at ") ? (
+              <AppointmentsPanel centers={centers} initialCenterId={Number(dialog.title.match(/#(\d+)$/)?.[1])} />
             ) : dialog.title === "Appointments" || dialog.title === "Schedule a donation" ? (
               <AppointmentsPanel centers={centers} />
             ) : dialog.title === "Inventory management" ? (
