@@ -44,10 +44,7 @@ def _issue_token(user: m.UserAccount) -> str:
 def _user_out(user: m.UserAccount):
     return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role, "donor_id": user.donor_id}
 
-def get_current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Please log in")
-    token = authorization[7:]
+def validate_access_token(token: str, db: Session):
     try:
         payload, signature = token.split(".", 1)
         expected = _b64(hmac.new(_secret(), payload.encode(), hashlib.sha256).digest())
@@ -60,10 +57,16 @@ def get_current_user(authorization: str | None = Header(default=None), db: Sessi
         if not user or not user.active or user.email != data["email"] or user.role != data["role"]:
             raise ValueError("user")
         return user
-    except HTTPException:
-        raise
     except Exception:
+        return None
+
+def get_current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Please log in")
+    user = validate_access_token(authorization[7:], db)
+    if not user:
         raise HTTPException(401, "Session expired or invalid. Please log in again.")
+    return user
 
 class RegisterInput(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
