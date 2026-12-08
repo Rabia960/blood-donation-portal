@@ -1725,9 +1725,9 @@ const [recipientId, setRecipientId] = useState(
                 </div>
               </div>
             ) : dialog.title.startsWith("Book at ") ? (
-              <AppointmentsPanel centers={centers} initialCenterId={Number(dialog.title.match(/#(\d+)$/)?.[1])} />
+              <AppointmentsPanel centers={centers} initialCenterId={Number(dialog.title.match(/#(\d+)$/)?.[1])} currentUser={currentUser} />
             ) : dialog.title === "Appointments" || dialog.title === "Schedule a donation" ? (
-              <AppointmentsPanel centers={centers} />
+              <AppointmentsPanel centers={centers} currentUser={currentUser} />
             ) : dialog.title === "Inventory management" ? (
               <InventoryPanel centers={centers} />
             ) : dialog.title === "Emergency blood request" ? (
