@@ -7,6 +7,8 @@ import {
   getCenters,
   registerDonor,
   getCurrentLocation,
+  updateMyDonorLocation,
+  updateCenterLocation,
   getNearbyDonors,
   getNearbyDonorsForRequest,
   submitBloodRequest,
@@ -170,7 +172,7 @@ function calculateDistanceKm(a: GPSLocation, b: GPSLocation): number {
   return 2 * earthRadiusKm * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
-function DashboardApp() {
+function DashboardApp({ currentUser }: { currentUser: AuthUser }) {
   const [activeNav, setActiveNav] = useState("Overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("All types");
@@ -212,6 +214,8 @@ const [recipientId, setRecipientId] = useState(
   const [centerUserLocation, setCenterUserLocation] = useState<GPSLocation | null>(null);
   const [centerSearchLoading, setCenterSearchLoading] = useState(false);
   const [centerSearchError, setCenterSearchError] = useState("");
+  const [gpsUpdateMessage, setGpsUpdateMessage] = useState("");
+  const [gpsUpdateLoading, setGpsUpdateLoading] = useState(false);
 
   const [requestLocation, setRequestLocation] = useState<GPSLocation | null>(null);
   const [requestLocationMessage, setRequestLocationMessage] = useState("");
@@ -445,6 +449,32 @@ const [recipientId, setRecipientId] = useState(
     }
   };
 
+  const updateOwnGps = async () => {
+    setGpsUpdateLoading(true);
+    setGpsUpdateMessage("");
+    try {
+      const location = await getCurrentLocation();
+      await updateMyDonorLocation(location);
+      setGpsUpdateMessage("Your exact GPS is saved securely for distance calculations.");
+    } catch (err) {
+      setGpsUpdateMessage(err instanceof Error ? err.message : "Could not update GPS.");
+    } finally {
+      setGpsUpdateLoading(false);
+    }
+  };
+
+  const captureCenterGps = async (centerId: number) => {
+    setGpsUpdateMessage("");
+    try {
+      const location = await getCurrentLocation();
+      const updated = await updateCenterLocation(centerId, location);
+      setCenters((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setGpsUpdateMessage(`Exact GPS saved for ${updated.name}.`);
+    } catch (err) {
+      setGpsUpdateMessage(err instanceof Error ? err.message : "Could not save centre GPS.");
+    }
+  };
+
   const searchNearbyCenters = async () => {
     setCenterSearchLoading(true);
     setCenterSearchError("");
@@ -458,7 +488,8 @@ const [recipientId, setRecipientId] = useState(
         .filter(
           (center) =>
             center.active &&
-            center.location_precision !== "unknown" &&
+            center.location_verified &&
+            center.location_precision === "exact" &&
             center.latitude !== null &&
             center.longitude !== null
         )
@@ -1135,6 +1166,8 @@ const [recipientId, setRecipientId] = useState(
               <div className="mb-4">
                 <CentersMap centers={centers} userLocation={centerUserLocation} />
               </div>
+              {currentUser.role === "donor" && <div className="mb-3 rounded-xl border border-stone-200 bg-white p-3"><button className="book-button" onClick={updateOwnGps} disabled={gpsUpdateLoading}>{gpsUpdateLoading ? "Capturing GPS…" : "Update my exact GPS"}</button><p className="mt-2 text-xs text-stone-500">Your exact coordinates stay private and are used only for nearby-distance calculations.</p></div>}
+              {gpsUpdateMessage && <p className="mb-3 text-xs font-semibold text-emerald-700">{gpsUpdateMessage}</p>}
 
               <label className="search-field mb-3">
                 <Icon name="search" size={17} />
@@ -1196,6 +1229,7 @@ const [recipientId, setRecipientId] = useState(
                       </div>
                     </div>
 
+                    {currentUser.role === "admin" && <button className="book-button" onClick={() => captureCenterGps(center.id)}>Capture exact GPS</button>}
                     <button
                       className="book-button"
                       onClick={() =>
@@ -1908,7 +1942,7 @@ function App() {
 
   if (authChecking) return <div className="flex min-h-screen items-center justify-center bg-stone-50 text-sm font-semibold text-stone-500">Loading LifeFlow…</div>;
   if (!authUser) return <AuthPage onAuthenticated={handleAuthenticated} />;
-  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp /></>;
+  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp currentUser={authUser} /></>;
 }
 
 export default App;
