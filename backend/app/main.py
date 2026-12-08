@@ -301,7 +301,7 @@ def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db), us
         db, obj.city, "New blood request", message, "new_request"
     )
     notify_admins(db, "New blood request", message, "new_request")
-    create_notification(db, "patient", obj.id, "Your blood request was received",
+    create_notification(db, "patient", user.id, "Your blood request was received",
                         f"Your request #{obj.id} for {obj.blood_group} blood has been submitted. Status: {obj.status}.",
                         "request_received")
 
