@@ -183,7 +183,7 @@ export const createDonation = (data: DonationInput) =>
     method: "POST",
     body: JSON.stringify(data),
   });
-export type NotificationRecipient = "donor" | "center" | "admin";
+export type NotificationRecipient = "donor" | "center" | "admin" | "patient";
 
 export interface AppNotification {
   id: number;
