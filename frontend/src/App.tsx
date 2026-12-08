@@ -513,7 +513,7 @@ const [recipientId, setRecipientId] = useState(
       const location = await getCurrentLocation();
       setCenterUserLocation(location);
 
-      // Only centres with verified coordinates are eligible for distance sorting.
+      // Address-matched, campus and on-site GPS coordinates can all be used for distance sorting.
       const results: NearbyCenter[] = centers
         .filter(
           (center) =>
@@ -1170,8 +1170,8 @@ const [recipientId, setRecipientId] = useState(
                   <h2>Nearby donation centers</h2>
                   <p>
                     {centerUserLocation
-                      ? "Verified nearby centres first, followed by the full directory"
-                      : "Use your location to sort verified nearby centres first"}
+                      ? "Nearest mapped centres first, followed by the full directory"
+                      : "Share your live location to calculate distances to mapped centres"}
                   </p>
                 </div>
 
