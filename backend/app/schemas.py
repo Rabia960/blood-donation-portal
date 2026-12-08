@@ -170,3 +170,12 @@ class DonationOut(ORMModel):
     units: int
     donated_on: date
     verified: bool
+class NotificationOut(ORMModel):
+    id: int
+    recipient_type: str
+    recipient_id: int
+    title: str
+    message: str
+    notification_type: str
+    is_read: bool
+    created_at: datetime

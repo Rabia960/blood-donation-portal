@@ -128,3 +128,18 @@ class Donation(Base):
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     donor = relationship("Donor")
     center = relationship("Center")
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    recipient_type: Mapped[str] = mapped_column(String(20), index=True)
+    recipient_id: Mapped[int] = mapped_column(Integer, index=True)
+
+    title: Mapped[str] = mapped_column(String(160))
+    message: Mapped[str] = mapped_column(Text)
+    notification_type: Mapped[str] = mapped_column(String(40), index=True)
+
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, index=True
+    )

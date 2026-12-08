@@ -39,6 +39,41 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
 origins = [x.strip() for x in os.getenv("FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+def create_notification(
+    db: Session,
+    recipient_type: str,
+    recipient_id: int,
+    title: str,
+    message: str,
+    notification_type: str,
+):
+    db.add(m.Notification(
+        recipient_type=recipient_type,
+        recipient_id=recipient_id,
+        title=title,
+        message=message,
+        notification_type=notification_type,
+    ))
+
+
+def notify_admins(db: Session, title: str, message: str, notification_type: str):
+    create_notification(
+        db, "admin", 1, title, message, notification_type
+    )
+
+
+def notify_center_city(
+    db: Session, city: str, title: str, message: str, notification_type: str
+):
+    centers = db.query(m.Center).filter(
+        m.Center.active == True,
+        func.lower(m.Center.city) == city.lower(),
+    ).all()
+
+    for center in centers:
+        create_notification(
+            db, "center", center.id, title, message, notification_type
+        )
 
 @app.get("/")
 def root(): return {"name":"LifeFlow API", "status":"running", "docs":"/docs"}
@@ -139,10 +174,42 @@ def set_inventory(center_id:int,blood_group:str,data:s.InventoryUpdate,db:Sessio
     else: obj.units=data.units
     db.commit(); db.refresh(obj)
     return {"id":obj.id,"center_id":obj.center_id,"blood_group":obj.blood_group,"units":obj.units,"updated_at":obj.updated_at}
+@app.post("/api/requests", response_model=s.BloodRequestOut, status_code=201)
+def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db)):
+    obj = m.BloodRequest(**data.model_dump())
+    db.add(obj)
+    db.flush()
 
-@app.post("/api/requests",response_model=s.BloodRequestOut,status_code=201)
-def create_request(data:s.BloodRequestCreate,db:Session=Depends(get_db)):
-    obj=m.BloodRequest(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj); return obj
+    message = (
+        f"{obj.units} unit(s) of {obj.blood_group} blood requested "
+        f"at {obj.hospital}, {obj.city}."
+    )
+
+    notify_center_city(
+        db, obj.city, "New blood request", message, "new_request"
+    )
+    notify_admins(db, "New blood request", message, "new_request")
+
+    # Notify available donors with the requested blood group in the same city.
+    donors = db.query(m.Donor).filter(
+        m.Donor.available == True,
+        m.Donor.blood_group == obj.blood_group,
+        func.lower(m.Donor.city) == obj.city.lower(),
+    ).all()
+
+    for donor in donors:
+        create_notification(
+            db,
+            "donor",
+            donor.id,
+            "Blood needed near you",
+            message,
+            "new_request",
+        )
+
+    db.commit()
+    db.refresh(obj)
+    return obj
 @app.get("/api/requests",response_model=list[s.BloodRequestOut])
 def list_requests(status:str|None=None,city:str|None=None,blood_group:str|None=None,db:Session=Depends(get_db)):
     q=db.query(m.BloodRequest)
@@ -199,39 +266,182 @@ def nearby_donors_for_request(
     return sorted(results, key=lambda item: item["distance_km"])
 
 
-@app.patch("/api/requests/{request_id}/status",response_model=s.BloodRequestOut)
-def update_request_status(request_id:int,data:s.RequestStatusUpdate,db:Session=Depends(get_db)):
-    if data.status not in {"pending","matched","fulfilled","cancelled"}: raise HTTPException(422,"Invalid request status")
-    obj=db.get(m.BloodRequest,request_id)
-    if not obj: raise HTTPException(404,"Request not found")
-    obj.status=data.status; db.commit(); db.refresh(obj); return obj
+@app.patch(
+    "/api/requests/{request_id}/status",
+    response_model=s.BloodRequestOut,
+)
+def update_request_status(
+    request_id: int,
+    data: s.RequestStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    if data.status not in {"pending", "matched", "fulfilled", "cancelled"}:
+        raise HTTPException(422, "Invalid request status")
 
-@app.post("/api/appointments",response_model=s.AppointmentOut,status_code=201)
-def create_appointment(data:s.AppointmentCreate,db:Session=Depends(get_db)):
-    if not db.get(m.Donor,data.donor_id): raise HTTPException(404,"Donor not found")
-    if not db.get(m.Center,data.center_id): raise HTTPException(404,"Center not found")
-    if data.scheduled_at < datetime.now(): raise HTTPException(422,"Appointment must be in the future")
-    obj=m.Appointment(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj); return obj
+    obj = db.get(m.BloodRequest, request_id)
+    if not obj:
+        raise HTTPException(404, "Request not found")
+
+    old_status = obj.status
+    if old_status == data.status:
+        return obj
+
+    obj.status = data.status
+    message = (
+        f"Request #{obj.id} for {obj.blood_group} blood at "
+        f"{obj.hospital} changed from {old_status} to {data.status}."
+    )
+
+    notify_center_city(
+        db, obj.city, "Blood request updated", message, "request_status"
+    )
+    notify_admins(
+        db, "Blood request updated", message, "request_status"
+    )
+
+    donors = db.query(m.Donor).filter(
+        m.Donor.available == True,
+        m.Donor.blood_group == obj.blood_group,
+        func.lower(m.Donor.city) == obj.city.lower(),
+    ).all()
+
+    for donor in donors:
+        create_notification(
+            db,
+            "donor",
+            donor.id,
+            "Blood request status updated",
+            message,
+            "request_status",
+        )
+
+    db.commit()
+    db.refresh(obj)
+    return obj
+@app.post(
+    "/api/appointments",
+    response_model=s.AppointmentOut,
+    status_code=201,
+)
+def create_appointment(
+    data: s.AppointmentCreate,
+    db: Session = Depends(get_db),
+):
+    donor = db.get(m.Donor, data.donor_id)
+    center = db.get(m.Center, data.center_id)
+
+    if not donor:
+        raise HTTPException(404, "Donor not found")
+    if not center:
+        raise HTTPException(404, "Center not found")
+    if data.scheduled_at < datetime.now():
+        raise HTTPException(422, "Appointment must be in the future")
+
+    obj = m.Appointment(**data.model_dump())
+    db.add(obj)
+    db.flush()
+
+    message = (
+        f"{donor.full_name} has an appointment at {center.name} "
+        f"on {data.scheduled_at.strftime('%d %b %Y, %I:%M %p')}."
+    )
+
+    create_notification(
+        db, "donor", donor.id, "Appointment booked", message, "appointment"
+    )
+    create_notification(
+        db, "center", center.id, "New appointment", message, "appointment"
+    )
+    notify_admins(db, "Appointment booked", message, "appointment")
+
+    db.commit()
+    db.refresh(obj)
+    return obj
 @app.get("/api/appointments",response_model=list[s.AppointmentOut])
 def list_appointments(donor_id:int|None=None,status:str|None=None,db:Session=Depends(get_db)):
     q=db.query(m.Appointment)
     if donor_id: q=q.filter(m.Appointment.donor_id==donor_id)
     if status: q=q.filter(m.Appointment.status==status)
     return q.order_by(m.Appointment.scheduled_at).all()
-@app.patch("/api/appointments/{appointment_id}/cancel",response_model=s.AppointmentOut)
-def cancel_appointment(appointment_id:int,db:Session=Depends(get_db)):
-    obj=db.get(m.Appointment,appointment_id)
-    if not obj: raise HTTPException(404,"Appointment not found")
-    if obj.status!="booked": raise HTTPException(409,"Only booked appointments can be cancelled")
-    obj.status="cancelled"; db.commit(); db.refresh(obj); return obj
+@app.patch(
+    "/api/appointments/{appointment_id}/cancel",
+    response_model=s.AppointmentOut,
+)
+def cancel_appointment(
+    appointment_id: int,
+    db: Session = Depends(get_db),
+):
+    obj = db.get(m.Appointment, appointment_id)
 
-@app.post("/api/donations",response_model=s.DonationOut,status_code=201)
-def record_donation(data:s.DonationCreate,db:Session=Depends(get_db)):
-    if not db.get(m.Donor,data.donor_id): raise HTTPException(404,"Donor not found")
-    if not db.get(m.Center,data.center_id): raise HTTPException(404,"Center not found")
-    group=data.blood_group.upper().replace("−","-")
-    if group not in s.BLOOD_GROUPS: raise HTTPException(422,"Invalid blood group")
-    obj=m.Donation(**{**data.model_dump(),"blood_group":group}); db.add(obj); db.commit(); db.refresh(obj); return obj
+    if not obj:
+        raise HTTPException(404, "Appointment not found")
+    if obj.status != "booked":
+        raise HTTPException(409, "Only booked appointments can be cancelled")
+
+    obj.status = "cancelled"
+    donor = db.get(m.Donor, obj.donor_id)
+    center = db.get(m.Center, obj.center_id)
+
+    message = (
+        f"Appointment #{obj.id} for {donor.full_name} at "
+        f"{center.name} has been cancelled."
+    )
+
+    create_notification(
+        db, "donor", donor.id, "Appointment cancelled", message,
+        "appointment_cancelled"
+    )
+    create_notification(
+        db, "center", center.id, "Appointment cancelled", message,
+        "appointment_cancelled"
+    )
+    notify_admins(
+        db, "Appointment cancelled", message, "appointment_cancelled"
+    )
+
+    db.commit()
+    db.refresh(obj)
+    return obj
+@app.post("/api/donations", response_model=s.DonationOut, status_code=201)
+def record_donation(
+    data: s.DonationCreate,
+    db: Session = Depends(get_db),
+):
+    donor = db.get(m.Donor, data.donor_id)
+    center = db.get(m.Center, data.center_id)
+
+    if not donor:
+        raise HTTPException(404, "Donor not found")
+    if not center:
+        raise HTTPException(404, "Center not found")
+
+    group = data.blood_group.upper().replace("−", "-")
+    if group not in s.BLOOD_GROUPS:
+        raise HTTPException(422, "Invalid blood group")
+
+    obj = m.Donation(**{
+        **data.model_dump(),
+        "blood_group": group,
+    })
+    db.add(obj)
+    db.flush()
+
+    message = (
+        f"{donor.full_name} donated {data.units} unit(s) of "
+        f"{group} blood at {center.name} on {data.donated_on}."
+    )
+
+    create_notification(
+        db, "donor", donor.id, "Donation recorded", message, "donation"
+    )
+    create_notification(
+        db, "center", center.id, "Donation recorded", message, "donation"
+    )
+    notify_admins(db, "Donation recorded", message, "donation")
+
+    db.commit()
+    db.refresh(obj)
+    return obj
 @app.get("/api/donations",response_model=list[s.DonationOut])
 def list_donations(donor_id:int|None=None,db:Session=Depends(get_db)):
     q=db.query(m.Donation)
@@ -249,3 +459,78 @@ def dashboard(city:str|None=None,db:Session=Depends(get_db)):
     totals={g:0 for g in sorted(s.BLOOD_GROUPS)}
     for group,units in inv.with_entities(m.Inventory.blood_group,func.sum(m.Inventory.units)).group_by(m.Inventory.blood_group).all(): totals[group]=units or 0
     return {"available_donors":donors.count(),"active_centers":centers.count(),"pending_requests":requests.filter(m.BloodRequest.status=="pending").count(),"total_inventory_units":sum(totals.values()),"inventory_by_blood_group":totals}
+@app.get("/api/notifications", response_model=list[s.NotificationOut])
+def get_notifications(
+    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_id: int = Query(..., ge=1),
+    unread_only: bool = False,
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    query = db.query(m.Notification).filter(
+        m.Notification.recipient_type == recipient_type,
+        m.Notification.recipient_id == recipient_id,
+    )
+
+    if unread_only:
+        query = query.filter(m.Notification.is_read == False)
+
+    return query.order_by(
+        m.Notification.created_at.desc()
+    ).limit(limit).all()
+
+
+@app.get("/api/notifications/unread-count")
+def get_unread_count(
+    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+):
+    count = db.query(m.Notification).filter(
+        m.Notification.recipient_type == recipient_type,
+        m.Notification.recipient_id == recipient_id,
+        m.Notification.is_read == False,
+    ).count()
+
+    return {"unread_count": count}
+
+
+@app.patch("/api/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: int,
+    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+):
+    notification = db.query(m.Notification).filter(
+        m.Notification.id == notification_id,
+        m.Notification.recipient_type == recipient_type,
+        m.Notification.recipient_id == recipient_id,
+    ).first()
+
+    if not notification:
+        raise HTTPException(404, "Notification not found")
+
+    notification.is_read = True
+    db.commit()
+
+    return {"message": "Notification marked as read"}
+
+
+@app.patch("/api/notifications/read-all")
+def mark_all_notifications_read(
+    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+):
+    db.query(m.Notification).filter(
+        m.Notification.recipient_type == recipient_type,
+        m.Notification.recipient_id == recipient_id,
+        m.Notification.is_read == False,
+    ).update(
+        {"is_read": True},
+        synchronize_session=False,
+    )
+
+    db.commit()
+    return {"message": "All notifications marked as read"}

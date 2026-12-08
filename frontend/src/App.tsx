@@ -20,6 +20,12 @@ import {
   type NearbyDonor,
   type NearbyCenter,
   type BloodRequestInput,
+  getNotifications,
+  getUnreadNotificationCount,
+  markNotificationRead,
+  markAllNotificationsRead,
+  type AppNotification,
+  type NotificationRecipient,
 } from "./api";
 import CentersMap from "./components/CentersMap";
 import AppointmentsPanel from "./components/AppointmentsPanel";
@@ -169,6 +175,19 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("All types");
   const [query, setQuery] = useState("");
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
+
+const [recipientType, setRecipientType] = useState<NotificationRecipient>(
+  () => (localStorage.getItem("lifeflow-notification-role") as NotificationRecipient) || "admin"
+);
+
+const [recipientId, setRecipientId] = useState(
+  () => localStorage.getItem("lifeflow-notification-id") || "1"
+);
 
   const [dialog, setDialog] = useState<{
     title: string;
@@ -260,6 +279,72 @@ function App() {
       cancelled = true;
     };
   }, []);
+
+
+  // ---------------- NOTIFICATION FUNCTIONS ----------------
+
+  const loadNotifications = async (showLoading = false) => {
+    const id = Number(recipientId);
+
+    if (!Number.isInteger(id) || id < 1) {
+      setNotificationError("Please enter a valid recipient ID.");
+      return;
+    }
+
+    if (showLoading) setNotificationLoading(true);
+
+    try {
+      const [items, count] = await Promise.all([
+        getNotifications(recipientType, id),
+        getUnreadNotificationCount(recipientType, id),
+      ]);
+
+      setNotifications(items);
+      setUnreadCount(count.unread_count);
+      setNotificationError("");
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Could not load notifications."
+      );
+    } finally {
+      if (showLoading) setNotificationLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    localStorage.setItem("lifeflow-notification-role", recipientType);
+    localStorage.setItem("lifeflow-notification-id", recipientId);
+
+    loadNotifications();
+
+    const interval = window.setInterval(() => {
+      loadNotifications();
+    }, 15000);
+
+    return () => window.clearInterval(interval);
+  }, [recipientType, recipientId]);
+
+  const handleMarkNotificationRead = async (id: number) => {
+    try {
+      await markNotificationRead(id, recipientType, Number(recipientId));
+      await loadNotifications();
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Could not mark as read."
+      );
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    try {
+      await markAllNotificationsRead(recipientType, Number(recipientId));
+      await loadNotifications();
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Could not mark notifications as read."
+      );
+    }
+  };
 
   const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
@@ -662,9 +747,20 @@ function App() {
         <Logo />
 
         <div className="flex items-center gap-2">
-          <button className="icon-button" aria-label="Notifications">
+          <button
+            className="icon-button relative"
+            aria-label="Notifications"
+            onClick={() => {
+              setNotificationOpen(!notificationOpen);
+              if (!notificationOpen) loadNotifications(true);
+            }}
+          >
             <Icon name="bell" size={19} />
-            <span className="notification-dot" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -730,9 +826,20 @@ function App() {
           </div>
 
           <div className="hidden items-center gap-3 sm:flex">
-            <button className="icon-button" aria-label="Notifications">
+            <button
+              className="icon-button relative"
+              aria-label="Notifications"
+              onClick={() => {
+                setNotificationOpen(!notificationOpen);
+                if (!notificationOpen) loadNotifications(true);
+              }}
+            >
               <Icon name="bell" size={20} />
-              <span className="notification-dot" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
             </button>
 
             <div className="mx-1 h-8 w-px bg-stone-200" />
@@ -744,6 +851,121 @@ function App() {
             <span className="text-[14px] font-bold">LifeFlow Network</span>
           </div>
         </section>
+
+
+        {notificationOpen && (
+          <section className="mx-6 mt-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-lg sm:mx-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-extrabold">Notifications</h2>
+                <p className="mt-1 text-xs text-stone-500">
+                  {unreadCount} unread notification(s)
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  className="rounded-lg border border-stone-200 px-3 py-2 text-xs font-semibold disabled:opacity-40"
+                  onClick={handleMarkAllNotificationsRead}
+                  disabled={unreadCount === 0}
+                >
+                  Mark all as read
+                </button>
+
+                <button
+                  className="rounded-lg bg-stone-100 px-3 py-2 text-xs font-semibold"
+                  onClick={() => setNotificationOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-stone-600">
+                Recipient role
+                <select
+                  className="mt-1 w-full rounded-lg border border-stone-200 bg-white p-2.5 text-sm"
+                  value={recipientType}
+                  onChange={(event) =>
+                    setRecipientType(event.target.value as NotificationRecipient)
+                  }
+                >
+                  <option value="admin">Admin</option>
+                  <option value="donor">Donor</option>
+                  <option value="center">Hospital / Blood center</option>
+                </select>
+              </label>
+
+              <label className="text-xs font-semibold text-stone-600">
+                Recipient ID
+                <input
+                  type="number"
+                  min="1"
+                  disabled={recipientType === "admin"}
+                  value={recipientType === "admin" ? "1" : recipientId}
+                  onChange={(event) => setRecipientId(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-stone-200 p-2.5 text-sm disabled:bg-stone-100"
+                />
+              </label>
+            </div>
+
+            {notificationError && (
+              <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                {notificationError}
+              </p>
+            )}
+
+            {notificationLoading ? (
+              <p className="py-8 text-center text-sm text-stone-500">
+                Loading notifications...
+              </p>
+            ) : notifications.length === 0 ? (
+              <p className="py-8 text-center text-sm text-stone-500">
+                No notifications yet.
+              </p>
+            ) : (
+              <div className="mt-4 max-h-[420px] space-y-2 overflow-y-auto">
+                {notifications.map((notification) => (
+                  <div
+                    key={notification.id}
+                    className={`rounded-xl border p-4 $?DIL0?`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold">
+                            {notification.title}
+                          </h3>
+                          {!notification.is_read && (
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-red-600" />
+                          )}
+                        </div>
+
+                        <p className="mt-1 text-sm leading-5 text-stone-600">
+                          {notification.message}
+                        </p>
+
+                        <p className="mt-2 text-[11px] text-stone-400">
+                          {new Date(notification.created_at).toLocaleString("en-IN")}
+                        </p>
+                      </div>
+
+                      {!notification.is_read && (
+                        <button
+                          className="shrink-0 text-xs font-bold text-red-700 hover:underline"
+                          onClick={() => handleMarkNotificationRead(notification.id)}
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         <div className="content">
           {error && (

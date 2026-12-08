@@ -181,3 +181,61 @@ export const createDonation = (data: DonationInput) =>
     method: "POST",
     body: JSON.stringify(data),
   });
+export type NotificationRecipient = "donor" | "center" | "admin";
+
+export interface AppNotification {
+  id: number;
+  recipient_type: NotificationRecipient;
+  recipient_id: number;
+  title: string;
+  message: string;
+  notification_type: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+const notificationParams = (
+  recipientType: NotificationRecipient,
+  recipientId: number
+) => {
+  const params = new URLSearchParams({
+    recipient_type: recipientType,
+    recipient_id: String(recipientId),
+  });
+  return params.toString();
+};
+
+export const getNotifications = (
+  recipientType: NotificationRecipient,
+  recipientId: number
+) =>
+  apiRequest<AppNotification[]>(
+    `/notifications?${notificationParams(recipientType, recipientId)}`
+  );
+
+export const getUnreadNotificationCount = (
+  recipientType: NotificationRecipient,
+  recipientId: number
+) =>
+  apiRequest<{ unread_count: number }>(
+    `/notifications/unread-count?${notificationParams(recipientType, recipientId)}`
+  );
+
+export const markNotificationRead = (
+  notificationId: number,
+  recipientType: NotificationRecipient,
+  recipientId: number
+) =>
+  apiRequest<{ message: string }>(
+    `/notifications/${notificationId}/read?${notificationParams(recipientType, recipientId)}`,
+    { method: "PATCH" }
+  );
+
+export const markAllNotificationsRead = (
+  recipientType: NotificationRecipient,
+  recipientId: number
+) =>
+  apiRequest<{ message: string }>(
+    `/notifications/read-all?${notificationParams(recipientType, recipientId)}`,
+    { method: "PATCH" }
+  );
