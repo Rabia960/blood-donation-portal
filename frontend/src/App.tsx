@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   getDashboard,
   getDonations,
+  createDonation,
   getDonors,
   getCenters,
   registerDonor,
@@ -11,6 +12,7 @@ import {
   submitBloodRequest,
   type DashboardData,
   type Donation,
+  type DonationInput,
   type Donor,
   type Center,
   type DonorInput,
@@ -203,6 +205,17 @@ function App() {
   const [donationDonors, setDonationDonors] = useState<Donor[]>([]);
   const [donationLoading, setDonationLoading] = useState(false);
   const [donationError, setDonationError] = useState("");
+  const [donationSubmitting, setDonationSubmitting] = useState(false);
+  const [donationMessage, setDonationMessage] = useState("");
+  const [donationFormError, setDonationFormError] = useState("");
+  const [selectedDonationDonorId, setSelectedDonationDonorId] = useState("");
+  const [donationDate, setDonationDate] = useState(() => {
+    const date = new Date();
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  });
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [centers, setCenters] = useState<Center[]>([]);
@@ -442,6 +455,79 @@ function App() {
     }
   };
 
+  // ---------------- DONATION RECORDING ----------------
+
+  const handleDonationSubmit = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const donorId = Number(form.get("donor_id"));
+    const centerId = Number(form.get("center_id"));
+    const selectedDonor = donationDonors.find((donor) => donor.id === donorId);
+    const selectedCenter = centers.find(
+      (center) => center.id === centerId && center.active
+    );
+
+    if (!selectedDonor) {
+      setDonationFormError("Select a registered donor.");
+      return;
+    }
+
+    if (!selectedCenter) {
+      setDonationFormError("Select an active blood centre.");
+      return;
+    }
+
+    const donation: DonationInput = {
+      donor_id: donorId,
+      center_id: centerId,
+      blood_group: selectedDonor.blood_group,
+      units: Number(form.get("units")),
+      donated_on: String(form.get("donated_on") || ""),
+    };
+
+    setDonationSubmitting(true);
+    setDonationFormError("");
+    setDonationMessage("");
+
+    try {
+      await createDonation(donation);
+      setDonationMessage(
+        "Donation record submitted. It will remain pending until verified."
+      );
+      setSelectedDonationDonorId("");
+      setDonationDate(() => {
+        const date = new Date();
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+        return `${year}-${month}-${day}`;
+      });
+      formElement.reset();
+
+      try {
+        const records = await getDonations();
+        setDonations(records);
+        setDonationError("");
+      } catch (refreshError) {
+        setDonationFormError(
+          refreshError instanceof Error
+            ? `Donation was saved, but history could not be refreshed: ${refreshError.message}`
+            : "Donation was saved, but history could not be refreshed."
+        );
+      }
+    } catch (err) {
+      setDonationFormError(
+        err instanceof Error ? err.message : "Could not record the donation."
+      );
+    } finally {
+      setDonationSubmitting(false);
+    }
+  };
+
   // ---------------- EMERGENCY REQUEST ----------------
 
   const handleEmergencySubmit = async (
@@ -543,6 +629,9 @@ function App() {
       });
       setDonationLoading(true);
       setDonationError("");
+      setDonationMessage("");
+      setDonationFormError("");
+      setSelectedDonationDonorId("");
 
       Promise.all([getDonations(), getDonors()])
         .then(([records, donorRecords]) => {
@@ -1203,53 +1292,185 @@ function App() {
                   )}
               </div>
             ) : dialog.title === "Donation history" ? (
-              <div className="mt-5 space-y-3 text-left">
-                {donationLoading ? (
-                  <p className="text-sm text-stone-500">Loading donation history...</p>
-                ) : donationError ? (
-                  <p className="text-sm text-red-600">{donationError}</p>
-                ) : donations.length === 0 ? (
-                  <div className="rounded-xl border border-stone-200 p-5 text-center">
-                    <p className="font-semibold">No donation records yet</p>
-                    <p className="mt-1 text-sm text-stone-500">
-                      Your recorded donations will appear here.
+              <div className="mt-5 space-y-5 text-left">
+                <form
+                  className="space-y-3 rounded-xl border border-stone-200 p-4"
+                  onSubmit={handleDonationSubmit}
+                >
+                  <div>
+                    <h3 className="font-bold">Record a donation</h3>
+                    <p className="mt-1 text-xs leading-5 text-stone-500">
+                      Add a donation made by a registered donor. New records remain pending verification.
                     </p>
                   </div>
-                ) : (
-                  <div className="max-h-80 space-y-3 overflow-y-auto">
-                    {donations.map((donation) => {
-                      const donor = donationDonors.find(
-                        (item) => item.id === donation.donor_id
-                      );
-                      const center = centers.find(
-                        (item) => item.id === donation.center_id
-                      );
 
-                      return (
-                        <article
-                          key={donation.id}
-                          className="rounded-xl border border-stone-200 p-4"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <strong>{donor?.full_name ?? `Donor #${donation.donor_id}`}</strong>
-                            <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
-                              {donation.blood_group}
-                            </span>
-                          </div>
-                          <p className="mt-2 text-sm text-stone-600">
-                            Centre: {center?.name ?? `Centre #${donation.center_id}`}
-                          </p>
-                          <p className="text-sm text-stone-600">
-                            Units: {donation.units} · Date: {donation.donated_on}
-                          </p>
-                          <p className="mt-2 text-xs font-semibold">
-                            {donation.verified ? "Verified donation" : "Pending verification"}
-                          </p>
-                        </article>
-                      );
-                    })}
+                  <label className="block text-sm font-medium">
+                    Registered donor
+                    <select
+                      className="mt-1 w-full rounded-lg border border-stone-200 bg-white p-3 text-sm"
+                      name="donor_id"
+                      value={selectedDonationDonorId}
+                      onChange={(event) => setSelectedDonationDonorId(event.target.value)}
+                      required
+                      disabled={donationLoading || donationSubmitting || donationDonors.length === 0}
+                    >
+                      <option value="">Select a donor</option>
+                      {donationDonors.map((donor) => (
+                        <option key={donor.id} value={donor.id}>
+                          {donor.full_name} ({donor.blood_group})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="rounded-lg bg-stone-50 px-3 py-2 text-sm">
+                    <span className="text-stone-500">Donor blood group: </span>
+                    <strong>
+                      {donationDonors.find(
+                        (donor) => donor.id === Number(selectedDonationDonorId)
+                      )?.blood_group ?? "Select a donor first"}
+                    </strong>
                   </div>
-                )}
+
+                  <label className="block text-sm font-medium">
+                    Active blood centre
+                    <select
+                      className="mt-1 w-full rounded-lg border border-stone-200 bg-white p-3 text-sm"
+                      name="center_id"
+                      defaultValue=""
+                      required
+                      disabled={donationSubmitting || centers.filter((center) => center.active).length === 0}
+                    >
+                      <option value="">Select an active centre</option>
+                      {centers
+                        .filter((center) => center.active)
+                        .map((center) => (
+                          <option key={center.id} value={center.id}>
+                            {center.name} — {center.city}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+
+                  <label className="block text-sm font-medium">
+                    Units donated
+                    <select
+                      className="mt-1 w-full rounded-lg border border-stone-200 bg-white p-3 text-sm"
+                      name="units"
+                      defaultValue="1"
+                      required
+                      disabled={donationSubmitting}
+                    >
+                      <option value="1">1 unit</option>
+                      <option value="2">2 units</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-sm font-medium">
+                    Donation date
+                    <input
+                      className="mt-1 w-full rounded-lg border border-stone-200 bg-white p-3 text-sm"
+                      type="date"
+                      name="donated_on"
+                      value={donationDate}
+                      max={new Date().toLocaleDateString("en-CA")}
+                      onChange={(event) => setDonationDate(event.target.value)}
+                      required
+                      disabled={donationSubmitting}
+                    />
+                  </label>
+
+                  {donationDonors.length === 0 && !donationLoading && (
+                    <p className="text-xs text-amber-700">
+                      No registered donors are available. Register a donor before recording a donation.
+                    </p>
+                  )}
+
+                  {centers.every((center) => !center.active) && (
+                    <p className="text-xs text-amber-700">
+                      No active centres are available to select.
+                    </p>
+                  )}
+
+                  {donationFormError && (
+                    <p className="text-sm text-red-600" role="alert">
+                      {donationFormError}
+                    </p>
+                  )}
+
+                  {donationMessage && (
+                    <p className="text-sm text-emerald-700" role="status">
+                      {donationMessage}
+                    </p>
+                  )}
+
+                  <button
+                    className="dialog-action w-full"
+                    type="submit"
+                    disabled={
+                      donationSubmitting ||
+                      donationLoading ||
+                      donationDonors.length === 0 ||
+                      centers.every((center) => !center.active)
+                    }
+                  >
+                    {donationSubmitting ? "Saving donation..." : "Record donation"}
+                  </button>
+                </form>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-bold">Donation history</h3>
+                    {donationLoading && (
+                      <span className="text-xs text-stone-500">Loading...</span>
+                    )}
+                  </div>
+
+                  {donationError ? (
+                    <p className="text-sm text-red-600">{donationError}</p>
+                  ) : donations.length === 0 && !donationLoading ? (
+                    <div className="rounded-xl border border-stone-200 p-5 text-center">
+                      <p className="font-semibold">No donation records yet</p>
+                      <p className="mt-1 text-sm text-stone-500">
+                        Your recorded donations will appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="max-h-80 space-y-3 overflow-y-auto">
+                      {donations.map((donation) => {
+                        const donor = donationDonors.find(
+                          (item) => item.id === donation.donor_id
+                        );
+                        const center = centers.find(
+                          (item) => item.id === donation.center_id
+                        );
+
+                        return (
+                          <article
+                            key={donation.id}
+                            className="rounded-xl border border-stone-200 p-4"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <strong>{donor?.full_name ?? `Donor #${donation.donor_id}`}</strong>
+                              <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
+                                {donation.blood_group}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-sm text-stone-600">
+                              Centre: {center?.name ?? `Centre #${donation.center_id}`}
+                            </p>
+                            <p className="text-sm text-stone-600">
+                              Units: {donation.units} · Date: {donation.donated_on}
+                            </p>
+                            <p className="mt-2 text-xs font-semibold">
+                              {donation.verified ? "Verified donation" : "Pending verification"}
+                            </p>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : dialog.title === "Appointments" || dialog.title === "Schedule a donation" ? (
               <AppointmentsPanel centers={centers} />
