@@ -170,7 +170,7 @@ function calculateDistanceKm(a: GPSLocation, b: GPSLocation): number {
   return 2 * earthRadiusKm * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
-function App() {
+function DashboardApp() {
   const [activeNav, setActiveNav] = useState("Overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("All types");
@@ -1861,5 +1861,54 @@ const [recipientId, setRecipientId] = useState(
   );
 }
 
-export default App;
 
+
+
+
+import AuthPage from "./components/AuthPage";
+import { getCurrentUser, type AuthUser } from "./api";
+
+function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  useEffect(() => {
+    const token = localStorage.getItem("lifeflow-auth-token");
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    getCurrentUser()
+      .then((user) => {
+        setAuthUser(user);
+        localStorage.setItem("lifeflow-auth-user", JSON.stringify(user));
+        localStorage.setItem("lifeflow-notification-role", user.role);
+        localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.id));
+      })
+      .catch(() => {
+        localStorage.removeItem("lifeflow-auth-token");
+        localStorage.removeItem("lifeflow-auth-user");
+      })
+      .finally(() => setAuthChecking(false));
+  }, []);
+
+  const handleAuthenticated = (user: AuthUser, token: string) => {
+    localStorage.setItem("lifeflow-auth-token", token);
+    localStorage.setItem("lifeflow-auth-user", JSON.stringify(user));
+    localStorage.setItem("lifeflow-notification-role", user.role);
+    localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.id));
+    setAuthUser(user);
+  };
+
+  const logout = () => {
+    localStorage.removeItem("lifeflow-auth-token");
+    localStorage.removeItem("lifeflow-auth-user");
+    setAuthUser(null);
+  };
+
+  if (authChecking) return <div className="flex min-h-screen items-center justify-center bg-stone-50 text-sm font-semibold text-stone-500">Loading LifeFlow…</div>;
+  if (!authUser) return <AuthPage onAuthenticated={handleAuthenticated} />;
+  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp /></>;
+}
+
+export default App;
