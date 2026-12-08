@@ -41,6 +41,18 @@ async def lifespan(app: FastAPI):
                 "WHERE id=14 AND latitude IS NOT NULL AND longitude IS NOT NULL"
             )
 
+    # One-time correction: these two centres were mistakenly marked exact
+    # using the administrator's remote browser location instead of on-site GPS.
+    # Mark them unlocated so the admin can re-map their registered addresses.
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE centers SET latitude=NULL, longitude=NULL, "
+            "location_verified=FALSE, location_precision='unknown', "
+            "location_source='Previous remote admin GPS cleared; address remapping required' "
+            "WHERE id IN (11, 20) "
+            "AND location_source='GPS captured on-site by administrator'"
+        )
+
     yield
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
