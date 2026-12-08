@@ -66,7 +66,7 @@ export interface Center {
   longitude: number | null;
   active: boolean;
   location_verified: boolean;
-  location_precision: "exact" | "campus" | "unknown";
+  location_precision: "exact" | "campus" | "address" | "unknown";
   location_source: string | null;
 }
 
@@ -259,3 +259,4 @@ export const registerAccount = (data: RegisterAccountInput) =>
 export const getCurrentUser = () => apiRequest<AuthUser>("/auth/me");
 export const updateMyDonorLocation = (location: GPSLocation) => apiRequest<{ message: string }>("/auth/location", { method: "PATCH", body: JSON.stringify(location) });
 export const updateCenterLocation = (centerId: number, location: GPSLocation) => apiRequest<Center>(`/centers/${centerId}/location`, { method: "PATCH", body: JSON.stringify(location) });
+export const updateCenterAddressLocation = (centerId: number, location: GPSLocation) => apiRequest<Center>(`/centers/${centerId}/address-location`, { method: "PATCH", body: JSON.stringify(location) });
