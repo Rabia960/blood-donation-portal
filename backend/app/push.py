@@ -5,12 +5,37 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from .database import get_db
 from . import models as m
-from .auth import get_current_user
+from .auth import get_current_user, _hash_password
+from sqlalchemy import func
 
 router = APIRouter(prefix="/api/push", tags=["Push notifications"])
 
 class PushTokenInput(BaseModel):
     token: str = Field(min_length=20, max_length=512)
+
+
+class CenterAccountInput(BaseModel):
+    center_id: int = Field(ge=1)
+    full_name: str = Field(min_length=2, max_length=120)
+    email: str
+    password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/center-account")
+def create_center_account(data: CenterAccountInput, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "admin":
+        raise HTTPException(403, "Only an administrator can create centre accounts.")
+    center = db.get(m.Center, data.center_id)
+    if not center:
+        raise HTTPException(404, "Blood centre not found.")
+    email = data.email.strip().lower()
+    if db.query(m.UserAccount).filter(func.lower(m.UserAccount.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists.")
+    account = m.UserAccount(email=email, full_name=data.full_name, role="center", center_id=center.id, password_hash=_hash_password(data.password))
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    return {"id": account.id, "email": account.email, "role": account.role, "center_id": account.center_id}
 
 
 def _firebase_app():
