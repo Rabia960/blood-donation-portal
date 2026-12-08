@@ -77,6 +77,12 @@ class RegisterInput(BaseModel):
     blood_group: str | None = None
     city: str | None = None
     age: int | None = Field(default=None, ge=18, le=65)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+class DonorLocationInput(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
 
 class LoginInput(BaseModel):
     email: EmailStr
@@ -116,10 +122,13 @@ def register(data: RegisterInput, db: Session = Depends(get_db)):
                 raise HTTPException(409, "This email belongs to an existing donor with a different name.")
             donor_id = donor.id
         else:
-            donor = m.Donor(full_name=data.full_name, email=email, phone=data.phone or "", blood_group=group, city=data.city or "", age=data.age or 18)
+            donor = m.Donor(full_name=data.full_name, email=email, phone=data.phone or "", blood_group=group, city=data.city or "", age=data.age or 18, latitude=data.latitude, longitude=data.longitude)
             db.add(donor)
             db.flush()
             donor_id = donor.id
+        if donor and data.latitude is not None and data.longitude is not None:
+            donor.latitude = data.latitude
+            donor.longitude = data.longitude
     user = m.UserAccount(email=email, full_name=data.full_name, role=data.role, password_hash=_hash_password(data.password), donor_id=donor_id)
     db.add(user)
     db.commit()
@@ -140,3 +149,15 @@ def login(data: LoginInput, db: Session = Depends(get_db)):
 @router.get("/me")
 def me(user: m.UserAccount = Depends(get_current_user)):
     return _user_out(user)
+
+@router.patch("/location")
+def update_my_donor_location(data: DonorLocationInput, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "donor" or not user.donor_id:
+        raise HTTPException(403, "Only donor accounts can update donor GPS.")
+    donor = db.get(m.Donor, user.donor_id)
+    if not donor:
+        raise HTTPException(404, "Donor profile not found.")
+    donor.latitude = data.latitude
+    donor.longitude = data.longitude
+    db.commit()
+    return {"message": "Your exact GPS location has been saved."}
