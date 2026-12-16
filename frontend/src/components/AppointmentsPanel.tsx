@@ -7,10 +7,13 @@ import {
   type Donor,
   type Appointment,
   type Center,
+  type AuthUser,
 } from "../api";
 
 interface Props {
   centers: Center[];
+  initialCenterId?: number;
+  currentUser: AuthUser;
 }
 
 function localDateTimeMinimum() {
@@ -19,9 +22,9 @@ function localDateTimeMinimum() {
   return new Date(now.getTime() - offset).toISOString().slice(0, 16);
 }
 
-export default function AppointmentsPanel({ centers }: Props) {
+export default function AppointmentsPanel({ centers, initialCenterId, currentUser }: Props) {
   const [donors, setDonors] = useState<Donor[]>([]);
-  const [donorId, setDonorId] = useState("");
+  const [donorId, setDonorId] = useState(currentUser.role === "donor" && currentUser.donor_id ? String(currentUser.donor_id) : "");
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -30,6 +33,16 @@ export default function AppointmentsPanel({ centers }: Props) {
   const [cancellingId, setCancellingId] = useState<number | null>(null);
 
   useEffect(() => {
+    if (currentUser.role === "donor") {
+      if (!currentUser.donor_id) setError("Your account is not linked to a donor profile yet.");
+      setLoading(false);
+      return;
+    }
+    if (currentUser.role !== "admin") {
+      setError("Please sign in with a donor account to book an appointment.");
+      setLoading(false);
+      return;
+    }
     getDonors()
       .then((data) => {
         setDonors(data);
@@ -37,7 +50,7 @@ export default function AppointmentsPanel({ centers }: Props) {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load donors."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [currentUser.role, currentUser.donor_id]);
 
   useEffect(() => {
     if (!donorId) {
@@ -106,41 +119,48 @@ export default function AppointmentsPanel({ centers }: Props) {
   }
 
   const selectedDonor = donors.find((donor) => donor.id === Number(donorId));
+  const selectedCenter = centers.find((center) => center.id === initialCenterId);
 
   return (
     <div className="mt-5 space-y-5 text-left">
+      {selectedCenter && (
+        <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+          <h3 className="font-bold">{selectedCenter.name}</h3>
+          <p className="mt-1 text-sm text-stone-600">{selectedCenter.address}, {selectedCenter.city}</p>
+          <p className="mt-1 text-sm text-stone-600">Phone: {selectedCenter.phone || "Not provided"}</p>
+          <p className="mt-1 text-sm text-stone-600">Opening hours: {selectedCenter.opening_hours || "Contact centre"}</p>
+        </div>
+      )}
       <p className="text-sm text-stone-600">
-        Book a donation appointment at a registered centre. Select the donor
-        who will attend.
+        Choose a date and time to request your donation appointment.
       </p>
 
       {loading ? (
         <p className="text-sm text-stone-500">Loading registered donors...</p>
-      ) : donors.length === 0 ? (
+      ) : currentUser.role === "donor" && !currentUser.donor_id ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Your login is not linked to a donor profile. Please contact the administrator.
+        </div>
+      ) : currentUser.role !== "donor" && currentUser.role !== "admin" ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Please sign in with a donor account to book an appointment.
+        </div>
+      ) : currentUser.role === "admin" && donors.length === 0 ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           No registered donors found. Register as a donor before booking an appointment.
         </div>
       ) : (
         <>
-          <label className="block text-sm font-medium">
-            Registered donor
-            <select
-              className="mt-1 w-full rounded-lg border p-3 text-sm"
-              value={donorId}
-              onChange={(event) => {
-                setDonorId(event.target.value);
-                setMessage("");
-                setError("");
-              }}
-              required
-            >
-              {donors.map((donor) => (
-                <option key={donor.id} value={donor.id}>
-                  {donor.full_name} · {donor.blood_group} · {donor.city}
-                </option>
-              ))}
-            </select>
-          </label>
+          {currentUser.role === "admin" ? (
+            <label className="block text-sm font-medium">
+              Registered donor
+              <select className="mt-1 w-full rounded-lg border p-3 text-sm" value={donorId} onChange={(event) => setDonorId(event.target.value)} required>
+                {donors.map((donor) => <option key={donor.id} value={donor.id}>{donor.full_name} · {donor.blood_group} · {donor.city}</option>)}
+              </select>
+            </label>
+          ) : (
+            <p className="text-sm font-medium text-stone-700">Booking for your donor account (ID: {currentUser.donor_id})</p>
+          )}
 
           {selectedDonor && (
             <p className="text-xs text-stone-500">
@@ -154,7 +174,7 @@ export default function AppointmentsPanel({ centers }: Props) {
               <select
                 className="mt-1 w-full rounded-lg border p-3 text-sm"
                 name="center_id"
-                defaultValue=""
+                defaultValue={initialCenterId ? String(initialCenterId) : ""}
                 required
               >
                 <option value="" disabled>Select a centre</option>
@@ -187,7 +207,7 @@ export default function AppointmentsPanel({ centers }: Props) {
               />
             </label>
 
-            <button className="dialog-action" type="submit" disabled={submitting || centers.length === 0}>
+            <button className="dialog-action" type="submit" disabled={submitting || !donorId || centers.length === 0}>
               {submitting ? "Booking..." : "Book appointment"}
             </button>
           </form>
@@ -245,7 +265,7 @@ export default function AppointmentsPanel({ centers }: Props) {
       {error && <p className="text-sm text-red-600">{error}</p>}
       {message && <p className="text-sm text-emerald-700">{message}</p>}
       <p className="text-xs text-stone-400">
-        Demo workflow: appointments are associated with the selected registered donor. This application does not currently have user login.
+        Appointment requests are saved in LifeFlow and notifications are sent to the centre and administrator.
       </p>
     </div>
   );

@@ -7,6 +7,9 @@ import {
   getCenters,
   registerDonor,
   getCurrentLocation,
+  updateMyDonorLocation,
+  updateCenterLocation,
+  updateCenterAddressLocation,
   getNearbyDonors,
   getNearbyDonorsForRequest,
   submitBloodRequest,
@@ -30,6 +33,7 @@ import {
 import CentersMap from "./components/CentersMap";
 import AppointmentsPanel from "./components/AppointmentsPanel";
 import InventoryPanel from "./components/InventoryPanel";
+import PushNotifications from "./components/PushNotifications";
 
 type IconName =
   | "grid"
@@ -170,7 +174,7 @@ function calculateDistanceKm(a: GPSLocation, b: GPSLocation): number {
   return 2 * earthRadiusKm * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
-function App() {
+function DashboardApp({ currentUser }: { currentUser: AuthUser }) {
   const [activeNav, setActiveNav] = useState("Overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("All types");
@@ -212,6 +216,9 @@ const [recipientId, setRecipientId] = useState(
   const [centerUserLocation, setCenterUserLocation] = useState<GPSLocation | null>(null);
   const [centerSearchLoading, setCenterSearchLoading] = useState(false);
   const [centerSearchError, setCenterSearchError] = useState("");
+  const [gpsUpdateMessage, setGpsUpdateMessage] = useState("");
+  const [gpsUpdateLoading, setGpsUpdateLoading] = useState(false);
+  const [addressMappingLoading, setAddressMappingLoading] = useState(false);
 
   const [requestLocation, setRequestLocation] = useState<GPSLocation | null>(null);
   const [requestLocationMessage, setRequestLocationMessage] = useState("");
@@ -445,6 +452,78 @@ const [recipientId, setRecipientId] = useState(
     }
   };
 
+  const updateOwnGps = async () => {
+    setGpsUpdateLoading(true);
+    setGpsUpdateMessage("");
+    try {
+      const location = await getCurrentLocation();
+      await updateMyDonorLocation(location);
+      setGpsUpdateMessage("Your exact GPS is saved securely for distance calculations.");
+    } catch (err) {
+      setGpsUpdateMessage(err instanceof Error ? err.message : "Could not update GPS.");
+    } finally {
+      setGpsUpdateLoading(false);
+    }
+  };
+
+  const captureCenterGps = async (centerId: number) => {
+    setGpsUpdateMessage("");
+    try {
+      const center = centers.find((item) => item.id === centerId);
+      if (!center) throw new Error("Centre not found. Refresh and try again.");
+      if (
+        !center.latitude || !center.longitude ||
+        (center.location_precision !== "address" && center.location_precision !== "campus")
+      ) {
+        throw new Error("Map this centre from its registered address first. Then capture GPS while physically at the centre.");
+      }
+      const location = await getCurrentLocation();
+      if (location.accuracy === undefined || location.accuracy > 50) {
+        throw new Error(`GPS accuracy is about ${Math.round(location.accuracy ?? 9999)} m. Enable precise location and try again outdoors (maximum allowed: 50 m).`);
+      }
+      const distanceFromCentre = calculateDistanceKm(location, {
+        latitude: center.latitude,
+        longitude: center.longitude,
+      });
+      if (distanceFromCentre > 0.25) {
+        throw new Error(`You appear ${distanceFromCentre.toFixed(2)} km from ${center.name}. Exact GPS can only be captured within 250 m of its mapped address.`);
+      }
+      const updated = await updateCenterLocation(centerId, location);
+      setCenters((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setGpsUpdateMessage(`Exact GPS saved for ${updated.name}.`);
+    } catch (err) {
+      setGpsUpdateMessage(err instanceof Error ? err.message : "Could not save centre GPS.");
+    }
+  };
+
+  const mapCentresFromAddresses = async () => {
+    setAddressMappingLoading(true);
+    setGpsUpdateMessage("");
+    let mapped = 0;
+    let failed = 0;
+    try {
+      for (const center of centers) {
+        if (!center.active || (center.location_precision === "exact" && center.location_verified) || (center.latitude !== null && center.longitude !== null && center.location_precision !== "unknown")) continue;
+        try {
+          const query = encodeURIComponent(`${center.address}, ${center.city}, Karnataka, India`);
+          const response = await fetch(`https://photon.komoot.io/api/?q=${query}&limit=1&lang=en`);
+          if (!response.ok) throw new Error("Geocoding service unavailable");
+          const payload = await response.json();
+          const feature = payload.features?.[0];
+          const coords = feature?.geometry?.coordinates;
+          if (!coords || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) { failed++; continue; }
+          const updated = await updateCenterAddressLocation(center.id, { latitude: coords[1], longitude: coords[0] });
+          setCenters(current => current.map(item => item.id === updated.id ? updated : item));
+          mapped++;
+          await new Promise(resolve => window.setTimeout(resolve, 1100));
+        } catch { failed++; }
+      }
+      setGpsUpdateMessage(`Address mapping finished: ${mapped} mapped, ${failed} need manual review. Exact on-site GPS pins were not changed.`);
+    } finally {
+      setAddressMappingLoading(false);
+    }
+  };
+
   const searchNearbyCenters = async () => {
     setCenterSearchLoading(true);
     setCenterSearchError("");
@@ -453,12 +532,12 @@ const [recipientId, setRecipientId] = useState(
       const location = await getCurrentLocation();
       setCenterUserLocation(location);
 
-      // Only centres with verified coordinates are eligible for distance sorting.
+      // Address-matched, campus and on-site GPS coordinates can all be used for distance sorting.
       const results: NearbyCenter[] = centers
         .filter(
           (center) =>
             center.active &&
-            center.location_precision !== "unknown" &&
+            (center.location_precision === "exact" || center.location_precision === "campus" || center.location_precision === "address") &&
             center.latitude !== null &&
             center.longitude !== null
         )
@@ -894,11 +973,12 @@ const [recipientId, setRecipientId] = useState(
                   <option value="admin">Admin</option>
                   <option value="donor">Donor</option>
                   <option value="center">Hospital / Blood center</option>
+                  <option value="patient">Patient / Requester</option>
                 </select>
               </label>
 
               <label className="text-xs font-semibold text-stone-600">
-                Recipient ID
+                {recipientType === "patient" ? "Blood request ID" : "Recipient ID"}
                 <input
                   type="number"
                   min="1"
@@ -1109,8 +1189,8 @@ const [recipientId, setRecipientId] = useState(
                   <h2>Nearby donation centers</h2>
                   <p>
                     {centerUserLocation
-                      ? "Verified nearby centres first, followed by the full directory"
-                      : "Use your location to sort verified nearby centres first"}
+                      ? "Nearest mapped centres first, followed by the full directory"
+                      : "Share your live location to calculate distances to mapped centres"}
                   </p>
                 </div>
 
@@ -1134,6 +1214,9 @@ const [recipientId, setRecipientId] = useState(
               <div className="mb-4">
                 <CentersMap centers={centers} userLocation={centerUserLocation} />
               </div>
+              {currentUser.role === "admin" && <div className="mb-3 rounded-xl border border-stone-200 bg-white p-3"><button className="book-button" onClick={mapCentresFromAddresses} disabled={addressMappingLoading}>{addressMappingLoading ? "Mapping centre addresses…" : "Map unlocated centres"}</button><p className="mt-2 text-xs text-stone-500">Maps registered centre addresses. These pins are approximate until exact GPS is captured on-site.</p></div>}
+              {currentUser.role === "donor" && <div className="mb-3 rounded-xl border border-stone-200 bg-white p-3"><button className="book-button" onClick={updateOwnGps} disabled={gpsUpdateLoading}>{gpsUpdateLoading ? "Capturing GPS…" : "Update my exact GPS"}</button><p className="mt-2 text-xs text-stone-500">Your exact coordinates stay private and are used only for nearby-distance calculations.</p></div>}
+              {gpsUpdateMessage && <p className="mb-3 text-xs font-semibold text-emerald-700">{gpsUpdateMessage}</p>}
 
               <label className="search-field mb-3">
                 <Icon name="search" size={17} />
@@ -1169,10 +1252,12 @@ const [recipientId, setRecipientId] = useState(
                         </span>
                         <span className="text-[10px] font-semibold text-stone-500">
                           {center.location_precision === "exact"
-                            ? "Centre location mapped"
+                            ? "Exact GPS verified"
                             : center.location_precision === "campus"
                               ? "Hospital campus pin"
-                              : "GPS location pending"}
+                              : center.location_precision === "address"
+                                ? "Address matched"
+                                : "GPS location pending"}
                         </span>
                       </div>
 
@@ -1195,18 +1280,15 @@ const [recipientId, setRecipientId] = useState(
                       </div>
                     </div>
 
+                    {currentUser.role === "admin" && <button className="book-button" onClick={() => captureCenterGps(center.id)}>Capture exact GPS</button>}
                     <button
                       className="book-button"
-                      onClick={() =>
-                        setDialog({
-                          title: `Book at ${center.name}`,
-                          detail: `Contact ${center.name} at ${
-                            center.phone || "the center directly"
-                          } to confirm availability and arrange a donation. Appointment booking is not connected yet.`,
-                        })
-                      }
+                      onClick={() => setDialog({
+                        title: `Book at ${center.name} #${center.id}`,
+                        detail: "",
+                      })}
                     >
-                      Center details
+                      Center details & Book
                     </button>
                   </div>
                   );
@@ -1694,8 +1776,10 @@ const [recipientId, setRecipientId] = useState(
                   )}
                 </div>
               </div>
+            ) : dialog.title.startsWith("Book at ") ? (
+              <AppointmentsPanel centers={centers} initialCenterId={Number(dialog.title.match(/#(\d+)$/)?.[1])} currentUser={currentUser} />
             ) : dialog.title === "Appointments" || dialog.title === "Schedule a donation" ? (
-              <AppointmentsPanel centers={centers} />
+              <AppointmentsPanel centers={centers} currentUser={currentUser} />
             ) : dialog.title === "Inventory management" ? (
               <InventoryPanel centers={centers} />
             ) : dialog.title === "Emergency blood request" ? (
@@ -1860,5 +1944,54 @@ const [recipientId, setRecipientId] = useState(
   );
 }
 
-export default App;
 
+
+
+
+import AuthPage from "./components/AuthPage";
+import { getCurrentUser, type AuthUser } from "./api";
+
+function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  useEffect(() => {
+    const token = localStorage.getItem("lifeflow-auth-token");
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    getCurrentUser()
+      .then((user) => {
+        setAuthUser(user);
+        localStorage.setItem("lifeflow-auth-user", JSON.stringify(user));
+        localStorage.setItem("lifeflow-notification-role", user.role);
+        localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.center_id ?? user.id));
+      })
+      .catch(() => {
+        localStorage.removeItem("lifeflow-auth-token");
+        localStorage.removeItem("lifeflow-auth-user");
+      })
+      .finally(() => setAuthChecking(false));
+  }, []);
+
+  const handleAuthenticated = (user: AuthUser, token: string) => {
+    localStorage.setItem("lifeflow-auth-token", token);
+    localStorage.setItem("lifeflow-auth-user", JSON.stringify(user));
+    localStorage.setItem("lifeflow-notification-role", user.role);
+    localStorage.setItem("lifeflow-notification-id", String(user.donor_id ?? user.center_id ?? user.id));
+    setAuthUser(user);
+  };
+
+  const logout = () => {
+    localStorage.removeItem("lifeflow-auth-token");
+    localStorage.removeItem("lifeflow-auth-user");
+    setAuthUser(null);
+  };
+
+  if (authChecking) return <div className="flex min-h-screen items-center justify-center bg-stone-50 text-sm font-semibold text-stone-500">Loading LifeFlow…</div>;
+  if (!authUser) return <AuthPage onAuthenticated={handleAuthenticated} />;
+  return <><div className="fixed right-5 top-5 z-[120] flex items-center gap-3 rounded-xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg"><span className="hidden text-xs font-semibold text-stone-600 sm:inline">{authUser.full_name} · {authUser.role}</span><PushNotifications /><button onClick={logout} className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-stone-700">Log out</button></div><DashboardApp currentUser={authUser} /></>;
+}
+
+export default App;

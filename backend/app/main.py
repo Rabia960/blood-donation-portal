@@ -6,12 +6,29 @@ from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect
-from .database import Base, engine, get_db
+from .database import Base, engine, get_db, SessionLocal
 from . import models as m, schemas as s
+from .auth import router as auth_router, bootstrap_admin, validate_access_token, get_current_user
+from .push import router as push_router, send_push_for_notification
+from fastapi.responses import JSONResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    auth_db = next(get_db())
+    try:
+        bootstrap_admin(auth_db)
+    finally:
+        auth_db.close()
+
+    # Additive columns for push-recipient account linking; existing data is preserved.
+    with engine.begin() as connection:
+        request_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(blood_requests)").fetchall()} if engine.dialect.name == "sqlite" else {row["name"] for row in inspect(engine).get_columns("blood_requests")}
+        account_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(user_accounts)").fetchall()} if engine.dialect.name == "sqlite" else {row["name"] for row in inspect(engine).get_columns("user_accounts")}
+        if "user_account_id" not in request_columns:
+            connection.exec_driver_sql("ALTER TABLE blood_requests ADD COLUMN user_account_id INTEGER REFERENCES user_accounts(id)")
+        if "center_id" not in account_columns:
+            connection.exec_driver_sql("ALTER TABLE user_accounts ADD COLUMN center_id INTEGER REFERENCES centers(id)")
 
     columns = {
         column["name"]
@@ -34,9 +51,37 @@ async def lifespan(app: FastAPI):
                 "WHERE id=14 AND latitude IS NOT NULL AND longitude IS NOT NULL"
             )
 
+    # One-time correction: these two centres were mistakenly marked exact
+    # using the administrator's remote browser location instead of on-site GPS.
+    # Mark them unlocated so the admin can re-map their registered addresses.
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "UPDATE centers SET latitude=NULL, longitude=NULL, "
+            "location_verified=FALSE, location_precision='unknown', "
+            "location_source='Previous remote admin GPS cleared; address remapping required' "
+            "WHERE id IN (11, 20) "
+            "AND location_precision='exact' AND location_verified=TRUE"
+        )
+
     yield
 
 app = FastAPI(title="LifeFlow Blood Network API", version="1.0.0", description="Backend API for donor registration, blood inventory, emergency requests, appointments and donation history.", lifespan=lifespan)
+app.include_router(auth_router)
+app.include_router(push_router)
+
+@app.middleware("http")
+async def protect_api_routes(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/auth/"):
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            return JSONResponse(status_code=401, content={"detail": "Please log in to access this resource."})
+        with SessionLocal() as auth_db:
+            user = validate_access_token(authorization[7:], auth_db)
+            if not user:
+                return JSONResponse(status_code=401, content={"detail": "Your session is invalid or expired. Please log in again."})
+    return await call_next(request)
+
 origins = [
     "https://blood-donation-portal-eight.vercel.app",
     "http://localhost:5173",
@@ -65,13 +110,20 @@ def create_notification(
     message: str,
     notification_type: str,
 ):
-    db.add(m.Notification(
+    notification = m.Notification(
         recipient_type=recipient_type,
         recipient_id=recipient_id,
         title=title,
         message=message,
         notification_type=notification_type,
-    ))
+    )
+    db.add(notification)
+    try:
+        db.flush()
+        send_push_for_notification(db, notification)
+    except Exception as exc:
+        # Push delivery is best-effort; it must never block in-app notifications.
+        print(f"FCM push skipped: {exc}")
 
 
 def notify_admins(db: Session, title: str, message: str, notification_type: str):
@@ -101,7 +153,11 @@ def health(): return {"status":"ok"}
 @app.post("/api/donors", response_model=s.DonorOut, status_code=201)
 def create_donor(data:s.DonorCreate, db:Session=Depends(get_db)):
     if db.query(m.Donor).filter(func.lower(m.Donor.email)==data.email.lower()).first(): raise HTTPException(409,"A donor with this email already exists")
-    donor=m.Donor(**data.model_dump()); db.add(donor); db.commit(); db.refresh(donor); return donor
+    donor=m.Donor(**data.model_dump()); db.add(donor); db.flush()
+    message = f"{donor.full_name} registered as an {donor.blood_group} donor in {donor.city}."
+    notify_admins(db, "New donor registered", message, "donor_registered")
+    notify_center_city(db, donor.city, "New donor in your city", message, "donor_registered")
+    db.commit(); db.refresh(donor); return donor
 @app.get("/api/donors", response_model=list[s.DonorOut])
 def list_donors(blood_group:str|None=None, city:str|None=None, available:bool|None=None, limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0), db:Session=Depends(get_db)):
     q=db.query(m.Donor)
@@ -163,7 +219,9 @@ def donor_availability(donor_id:int,available:bool,db:Session=Depends(get_db)):
 @app.post("/api/centers",response_model=s.CenterOut,status_code=201)
 def create_center(data:s.CenterCreate,db:Session=Depends(get_db)):
     if db.query(m.Center).filter(func.lower(m.Center.name)==data.name.lower()).first(): raise HTTPException(409,"Center already exists")
-    obj=m.Center(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj); return obj
+    obj=m.Center(**data.model_dump()); db.add(obj); db.flush()
+    notify_admins(db, "New blood center registered", f"{obj.name} registered in {obj.city}.", "center_registered")
+    db.commit(); db.refresh(obj); return obj
 @app.get("/api/centers",response_model=list[s.CenterOut])
 def list_centers(city:str|None=None,active:bool=True,db:Session=Depends(get_db)):
     q=db.query(m.Center).filter(m.Center.active==active)
@@ -174,6 +232,40 @@ def get_center(center_id:int,db:Session=Depends(get_db)):
     obj=db.get(m.Center,center_id)
     if not obj: raise HTTPException(404,"Center not found")
     return obj
+
+@app.patch("/api/centers/{center_id}/location", response_model=s.CenterOut)
+def update_center_location(center_id: int, data: s.CenterLocationUpdate, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "admin":
+        raise HTTPException(403, "Only an administrator can verify a blood-centre GPS location.")
+    center = db.get(m.Center, center_id)
+    if not center:
+        raise HTTPException(404, "Blood centre not found.")
+    center.latitude = data.latitude
+    center.longitude = data.longitude
+    center.location_verified = True
+    center.location_precision = "exact"
+    center.location_source = "GPS captured on-site by administrator"
+    db.commit()
+    db.refresh(center)
+    return center
+
+@app.patch("/api/centers/{center_id}/address-location", response_model=s.CenterOut)
+def update_center_address_location(center_id: int, data: s.CenterAddressLocationUpdate, user: m.UserAccount = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.role != "admin":
+        raise HTTPException(403, "Only an administrator can map centre addresses.")
+    center = db.get(m.Center, center_id)
+    if not center:
+        raise HTTPException(404, "Blood centre not found.")
+    if center.location_precision == "exact" and center.location_verified:
+        raise HTTPException(409, "This centre already has on-site verified GPS.")
+    center.latitude = data.latitude
+    center.longitude = data.longitude
+    center.location_verified = False
+    center.location_precision = "address"
+    center.location_source = "Address geocoded; on-site GPS verification pending"
+    db.commit()
+    db.refresh(center)
+    return center
 
 @app.get("/api/inventory")
 def inventory(blood_group:str|None=None,city:str|None=None,db:Session=Depends(get_db)):
@@ -190,11 +282,13 @@ def set_inventory(center_id:int,blood_group:str,data:s.InventoryUpdate,db:Sessio
     obj=db.query(m.Inventory).filter_by(center_id=center_id,blood_group=group).first()
     if not obj: obj=m.Inventory(center_id=center_id,blood_group=group,units=data.units); db.add(obj)
     else: obj.units=data.units
+    center = db.get(m.Center, center_id)
+    notify_admins(db, "Inventory updated", f"{group} stock at {center.name} is now {obj.units} unit(s).", "inventory_updated")
     db.commit(); db.refresh(obj)
     return {"id":obj.id,"center_id":obj.center_id,"blood_group":obj.blood_group,"units":obj.units,"updated_at":obj.updated_at}
 @app.post("/api/requests", response_model=s.BloodRequestOut, status_code=201)
-def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db)):
-    obj = m.BloodRequest(**data.model_dump())
+def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db), user: m.UserAccount = Depends(get_current_user)):
+    obj = m.BloodRequest(**data.model_dump(), user_account_id=user.id if user.role == "patient" else None)
     db.add(obj)
     db.flush()
 
@@ -207,6 +301,9 @@ def create_request(data: s.BloodRequestCreate, db: Session = Depends(get_db)):
         db, obj.city, "New blood request", message, "new_request"
     )
     notify_admins(db, "New blood request", message, "new_request")
+    create_notification(db, "patient", user.id, "Your blood request was received",
+                        f"Your request #{obj.id} for {obj.blood_group} blood has been submitted. Status: {obj.status}.",
+                        "request_received")
 
     # Notify available donors with the requested blood group in the same city.
     donors = db.query(m.Donor).filter(
@@ -315,6 +412,10 @@ def update_request_status(
     )
     notify_admins(
         db, "Blood request updated", message, "request_status"
+    )
+    create_notification(
+        db, "patient", obj.id, "Your blood request was updated", message,
+        "request_status"
     )
 
     donors = db.query(m.Donor).filter(
@@ -479,7 +580,7 @@ def dashboard(city:str|None=None,db:Session=Depends(get_db)):
     return {"available_donors":donors.count(),"active_centers":centers.count(),"pending_requests":requests.filter(m.BloodRequest.status=="pending").count(),"total_inventory_units":sum(totals.values()),"inventory_by_blood_group":totals}
 @app.get("/api/notifications", response_model=list[s.NotificationOut])
 def get_notifications(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     unread_only: bool = False,
     limit: int = Query(50, ge=1, le=100),
@@ -500,7 +601,7 @@ def get_notifications(
 
 @app.get("/api/notifications/unread-count")
 def get_unread_count(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
@@ -516,7 +617,7 @@ def get_unread_count(
 @app.patch("/api/notifications/{notification_id}/read")
 def mark_notification_read(
     notification_id: int,
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
@@ -537,7 +638,7 @@ def mark_notification_read(
 
 @app.patch("/api/notifications/read-all")
 def mark_all_notifications_read(
-    recipient_type: str = Query(..., pattern="^(donor|center|admin)$"),
+    recipient_type: str = Query(..., pattern="^(donor|center|admin|patient)$"),
     recipient_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
 ):
